@@ -17,8 +17,38 @@ const PORT = process.env.PORT || 4000;
 app.use(cors());
 app.use(express.json({ limit: '2mb' }));
 
-// In-memory token store (stateless-style bearer tokens)
-const sessions = new Map();
+// Stateless HMAC-signed token helpers (works across Vercel serverless instances)
+const TOKEN_SECRET = process.env.V2U_SECRET || 'v2u-ums-pilot-secret-2026';
+
+function signToken(user) {
+  const payload = Buffer.from(
+    JSON.stringify({
+      id: user.id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      phone: user.phone,
+      whatsapp: user.whatsapp,
+      handle: user.handle,
+      faculty: user.faculty,
+      iat: Date.now()
+    })
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+function verifyToken(token) {
+  if (!token || !token.includes('.')) return null;
+  const [payload, sig] = token.split('.');
+  const expected = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url');
+  if (sig !== expected) return null;
+  try {
+    return JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
+  } catch {
+    return null;
+  }
+}
 
 function loadStore() {
   if (!fs.existsSync(DATA_DIR)) {
@@ -65,13 +95,15 @@ function sanitizeUser(user) {
 function authMiddleware(req, res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-  if (!token || !sessions.has(token)) {
+  const decoded = verifyToken(token);
+  if (!decoded) {
     return res.status(401).json({ error: 'Authentication required. Please log in.' });
   }
-  const userId = sessions.get(token);
-  const user = db.users.find((u) => u.id === userId);
+  let user = db.users.find((u) => u.id === decoded.id);
   if (!user) {
-    return res.status(401).json({ error: 'Session user not found.' });
+    // Rehydrate user in stateless serverless environments
+    user = { ...decoded, password: '' };
+    db.users.push(user);
   }
   req.user = user;
   req.token = token;
@@ -81,9 +113,9 @@ function authMiddleware(req, res, next) {
 function optionalAuth(req, _res, next) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7) : null;
-  if (token && sessions.has(token)) {
-    const userId = sessions.get(token);
-    req.user = db.users.find((u) => u.id === userId) || null;
+  const decoded = verifyToken(token);
+  if (decoded) {
+    req.user = db.users.find((u) => u.id === decoded.id) || decoded;
   }
   next();
 }
@@ -171,8 +203,7 @@ app.post('/api/auth/register', (req, res) => {
   db.users.push(newUser);
   saveStore();
 
-  const token = crypto.randomBytes(24).toString('hex');
-  sessions.set(token, newUser.id);
+  const token = signToken(newUser);
   res.status(201).json({ token, user: sanitizeUser(newUser) });
 });
 
@@ -184,8 +215,7 @@ app.post('/api/auth/login', (req, res) => {
   if (!user) {
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
-  const token = crypto.randomBytes(24).toString('hex');
-  sessions.set(token, user.id);
+  const token = signToken(user);
   res.json({ token, user: sanitizeUser(user) });
 });
 
@@ -195,13 +225,11 @@ app.post('/api/auth/demo-login', (req, res) => {
   if (!user) {
     return res.status(404).json({ error: 'Demo user not found.' });
   }
-  const token = crypto.randomBytes(24).toString('hex');
-  sessions.set(token, user.id);
+  const token = signToken(user);
   res.json({ token, user: sanitizeUser(user) });
 });
 
-app.post('/api/auth/logout', authMiddleware, (req, res) => {
-  sessions.delete(req.token);
+app.post('/api/auth/logout', authMiddleware, (_req, res) => {
   res.json({ ok: true });
 });
 
