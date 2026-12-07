@@ -1,0 +1,106 @@
+Company name
+
+Vendor2U (V2U)
+
+
+
+Business Model
+
+B2C / C2C Freemium Marketplace (Free Live & Passive listings + optional RM 1-2 peak-hour priority pin boost for sellers)
+
+
+
+Industry
+
+E-Commerce, Location-Based Services, ICT and Digital Services
+
+
+
+SDG
+
+8 (Decent Work and Economic Growth - supporting student micro-entrepreneurs)
+
+9 (Industry, Innovation and Infrastructure)
+
+12 (Responsible Consumption and Production - reducing unsold food waste & encouraging second-hand reuse)
+
+
+
+Idea
+
+A location-based campus marketplace mobile/web app that allows university students to discover nearby food stalls, pop-up booths, and student peer-to-peer listings in real time. Unlike conventional marketplaces built only around static listings, Vendor2U combines two modes: Live Market (showing temporary stalls with live map pins, stock status, and "last updated" timestamps) and Passive Market (persistent listings for second-hand goods, crafts, and pre-orders with campus meetup points).
+
+
+
+Target Customer
+
+Users (Buyers): University students (starting at Universiti Malaysia Sabah, Kota Kinabalu) looking for nearby campus food, pop-up snacks, handmade goods, or second-hand items without wasting walks to sold-out stalls.
+
+Payers / Sellers: UMS student vendors, club/course pop-up booths, and peer-to-peer student sellers who want affordable local visibility without GrabFood's 15-30% commission or SSM registration barriers.
+
+
+
+Customer Problems:
+
+1. Buried Ads in Busy Group Chats:
+
+   Student sellers advertise in crowded WhatsApp and Telegram groups, so their posts get buried fast and buyers easily miss temporary pop-up stalls.
+
+2. Hard-to-Find Items & Unavailable Stock:
+
+   Specific items (like mochi, crafts, or second-hand goods) are hard to search across faculties, and buyers often walk over only to find the stall closed or sold out.
+
+3. No Campus Map & Messy DM Back-and-Forth:
+
+   Students cannot see which pop-up stalls are open nearby on a map, and arranging pre-orders or pickup times through random DMs is slow while big apps require SSM registration and high commissions.
+
+
+
+How to solve each problem:
+
+1. Live Campus Map & Dual-Mode Feed (Core Feature):
+
+   Displays active pop-up stalls directly on an interactive campus map alongside persistent second-hand/craft listings, so students can immediately see what is open nearby instead of scrolling buried WhatsApp chats.
+
+2. Live Stock Status & Searchable Listings:
+
+   Lets buyers search specific items and check real-time stock status (Available, Low Stock, Sold Out) with last-updated times before walking over.
+
+3. Structured Pre-Order & RM 1-2 Peak Boost:
+
+   Lets buyers reserve items with a clear campus pickup slot instead of messy DM back-and-forth, while student sellers list for free without SSM requirements and can pay RM 1-2 to boost their map pin during busy lunch or event hours.
+
+
+
+Local and international competitors
+
+1. UnixGo (Local - Malaysia Campus Superapp) - Direct (Student Food & P2P Market)
+
+2. Campusly (Local - Malaysia Campus Map App) - Direct (Interactive Campus Map & P2P)
+
+3. Carousell Malaysia (Regional) - Direct (Passive P2P Marketplace)
+
+4. Facebook Marketplace (International / Global) - Direct (Location-Radius P2P)
+
+5. GrabFood / ShopeeFood (Regional / International) - Indirect (Food Ordering & Pickup)
+
+6. UMS WhatsApp & Telegram Groups (Local) - Status Quo / Indirect
+
+
+
+Changes needed as per requested by the lecturer (Pivot Summary)
+
+Validation Justification:
+
+VERDICT: Pivot from PetakTen (B2B2C Smart Parking) to Vendor2U (Campus Location-Based Marketplace).
+
+1. PROBLEM INTENSITY: In Kota Kinabalu, parking is mostly cheap or free and fills only at brief peak windows, making driver willingness-to-pay weak compared to the daily frustration UMS students and student vendors face with buried WhatsApp food/item ads and sold-out stalls.
+
+2. CUSTOMER & WHO PAYS: Simplified from a capital-heavy B2B2C model requiring mall/hospital management approval to a direct student-to-student ecosystem where listings are free and student sellers pay a micro-fee (RM 1-2) for peak-hour visibility boosts.
+
+3. HARDWARE & SCOPE FIT: Eliminated expensive ANPR gate hardware, physical barrier integration, and multi-party operator negotiations in favor of a lightweight software-only MVP (map pins, stock toggles, and listing expiry) testable immediately on campus.
+
+4. SUSTAINABLE DEVELOPMENT GOALS: Aligned with SDG 8 (student micro-entrepreneurship), SDG 9 (digital campus infrastructure), and SDG 12 (reducing leftover food waste and promoting second-hand circularity), replacing the weaker SDG 13 link.
+
+5. NAME: Pivoted from PetakTen to Vendor2U (V2U) to clearly reflect a dual-sided vendor and student marketplace.
+

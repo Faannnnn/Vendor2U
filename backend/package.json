@@ -1,0 +1,15 @@
+{
+  "name": "vendor2u-backend",
+  "version": "1.0.0",
+  "description": "Vendor2U (V2U) Campus Marketplace REST API & Expiry Worker",
+  "main": "server.js",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2"
+  }
+}
