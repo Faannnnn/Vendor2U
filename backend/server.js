@@ -1,13 +1,14 @@
 import express from 'express';
 import cors from 'cors';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { createInitialData, UMS_LANDMARKS } from './seed.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.join(__dirname, 'data');
+const DATA_DIR = process.env.VERCEL ? path.join(os.tmpdir(), 'vendor2u-data') : path.join(__dirname, 'data');
 const STORE_PATH = path.join(DATA_DIR, 'store.json');
 
 const app = express();
@@ -127,7 +128,9 @@ function runExpiryWorker() {
 }
 
 runExpiryWorker();
-setInterval(runExpiryWorker, 15000);
+if (!process.env.VERCEL) {
+  setInterval(runExpiryWorker, 15000);
+}
 
 // Health & Landmarks
 app.get('/api/health', (_req, res) => {
@@ -704,6 +707,10 @@ app.post('/api/demo/reset', (_req, res) => {
   res.json({ ok: true });
 });
 
-app.listen(PORT, () => {
-  console.log(`Vendor2U API running on http://localhost:${PORT}`);
-});
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => {
+    console.log(`Vendor2U API running on http://localhost:${PORT}`);
+  });
+}
+
+export default app;

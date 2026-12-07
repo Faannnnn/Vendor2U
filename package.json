@@ -2,6 +2,7 @@
   "name": "vendor2u-prototype",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "Vendor2U (V2U) UMS Campus Marketplace Prototype",
   "scripts": {
     "install:all": "npm --prefix backend install && npm --prefix frontend install",
@@ -10,5 +11,9 @@
     "dev:frontend": "npm --prefix frontend run dev",
     "start:backend": "npm --prefix backend start",
     "preview:frontend": "npm --prefix frontend run preview"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2"
   }
 }
