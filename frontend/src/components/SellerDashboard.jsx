@@ -1,19 +1,22 @@
 import React, { useState } from 'react';
 import {
   Radio,
-  Package,
   Sparkles,
   Trash2,
   MapPin,
   Clock,
   CheckCircle2,
   XCircle,
-  Send,
   Plus,
-  Edit3
+  Edit3,
+  Minus,
+  AlertTriangle,
+  EyeOff,
+  VolumeX
 } from 'lucide-react';
 import { api } from '../api';
 import { formatCountdown, formatRelativeTime } from '../i18n';
+import { getEffectiveItems } from '../../../shared/stallUtils';
 
 const CATEGORIES = ['Food Stall', 'Pop-up Booth', 'Store', 'Individual Seller', 'Second-hand', 'Handmade'];
 
@@ -22,10 +25,10 @@ export default function SellerDashboard({
   landmarks,
   listings,
   reservations,
-  enquiries,
   onRefresh,
   onUserUpdate,
-  onToast
+  onToast,
+  t
 }) {
   const [showForm, setShowForm] = useState(null); // null | 'live' | 'passive' | 'edit'
   const [editingId, setEditingId] = useState(null);
@@ -44,7 +47,13 @@ export default function SellerDashboard({
   const [boostTarget, setBoostTarget] = useState(null);
   const [moveTarget, setMoveTarget] = useState(null);
   const [moveLandmarkId, setMoveLandmarkId] = useState('fki');
-  const [replyTexts, setReplyTexts] = useState({});
+
+  // Item Editor state (FR-ITEM-02..05)
+  const [newItemForListing, setNewItemForListing] = useState(null);
+  const [newItemName, setNewItemName] = useState('');
+  const [newItemPrice, setNewItemPrice] = useState('5.00');
+  const [newItemStock, setNewItemStock] = useState(10);
+  const [editingItem, setEditingItem] = useState(null); // { listingId, itemId, name, price }
 
   if (!user) {
     return (
@@ -81,7 +90,6 @@ export default function SellerDashboard({
 
   const myListings = listings.filter((l) => l.sellerId === user.id);
   const myReservations = reservations.filter((r) => r.sellerId === user.id);
-  const myEnquiries = enquiries.filter((e) => e.sellerId === user.id);
 
   const openCreate = (mode) => {
     setShowForm(mode);
@@ -152,10 +160,65 @@ export default function SellerDashboard({
     }
   };
 
-  const handleStock = async (id, nextStatus) => {
+  const handleAddItem = async (e, listingId) => {
+    e.preventDefault();
     try {
-      await api.updateStock(id, nextStatus);
-      onToast(`Stock updated to ${nextStatus}`);
+      await api.addItem(listingId, {
+        name: newItemName,
+        price: parseFloat(newItemPrice),
+        stock: parseInt(newItemStock, 10)
+      });
+      onToast(`Added item "${newItemName}"`);
+      setNewItemForListing(null);
+      setNewItemName('');
+      setNewItemPrice('5.00');
+      setNewItemStock(10);
+      onRefresh();
+    } catch (err) {
+      onToast(err.message, 'error');
+    }
+  };
+
+  const handleAdjustStock = async (listingId, itemId, delta) => {
+    try {
+      const res = await api.adjustItemStock(listingId, itemId, delta);
+      if (res.warning) onToast(res.warning, 'error');
+      onRefresh();
+    } catch (err) {
+      onToast(err.message, 'error');
+    }
+  };
+
+  const handleToggleItemAvailability = async (listingId, item) => {
+    try {
+      await api.updateItem(listingId, item.id, { isAvailable: !item.isAvailable });
+      onRefresh();
+    } catch (err) {
+      onToast(err.message, 'error');
+    }
+  };
+
+  const handleDeleteItem = async (listingId, item) => {
+    if (!window.confirm(`Remove "${item.name}" from this stall?`)) return;
+    try {
+      await api.deleteItem(listingId, item.id);
+      onToast(`Removed "${item.name}"`);
+      onRefresh();
+    } catch (err) {
+      onToast(err.message, 'error');
+    }
+  };
+
+  const handleSaveItemEdit = async (e) => {
+    e.preventDefault();
+    if (!editingItem) return;
+    try {
+      await api.updateItem(editingItem.listingId, editingItem.itemId, {
+        name: editingItem.name,
+        price: parseFloat(editingItem.price)
+      });
+      onToast('Item updated!');
+      setEditingItem(null);
       onRefresh();
     } catch (err) {
       onToast(err.message, 'error');
@@ -203,7 +266,7 @@ export default function SellerDashboard({
           </span>
           <h2 className="mt-1 text-xl font-extrabold text-ink">Seller Studio — {user.name}</h2>
           <p className="text-xs text-slate-500">
-            Manage live pins, update stock in 1 tap, and handle student pre-orders.
+            Manage itemised stalls, update per-item stock in real time, and handle pre-orders.
           </p>
         </div>
 
@@ -227,7 +290,7 @@ export default function SellerDashboard({
         </div>
       </div>
 
-      {/* Create / Edit Form */}
+      {/* Create / Edit Listing Form */}
       {showForm && (
         <form onSubmit={handleSubmitForm} className="space-y-4 rounded-3xl border border-lagoon-200 bg-white p-5 shadow-md">
           <div className="flex items-center justify-between">
@@ -245,7 +308,7 @@ export default function SellerDashboard({
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Item / Stall Title</label>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Stall / Listing Title</label>
               <input
                 type="text"
                 required
@@ -272,11 +335,11 @@ export default function SellerDashboard({
             </div>
 
             <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Price (RM)</label>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Starting Item Price (RM)</label>
               <input
                 type="number"
                 step="0.50"
-                min="0"
+                min="0.50"
                 required
                 value={price}
                 onChange={(e) => setPrice(e.target.value)}
@@ -315,7 +378,7 @@ export default function SellerDashboard({
             {showForm === 'live' && (
               <>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Operating Duration (Auto-expires)</label>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">Operating Duration</label>
                   <select
                     value={durationMinutes}
                     onChange={(e) => setDurationMinutes(Number(e.target.value))}
@@ -366,10 +429,10 @@ export default function SellerDashboard({
         </form>
       )}
 
-      {/* My Active Listings */}
+      {/* My Active & Moderated Listings */}
       <section className="space-y-3">
         <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-500">
-          Your Listings ({myListings.length}/8 limit)
+          Your Stalls ({myListings.length}/8 limit)
         </h3>
 
         {myListings.length === 0 ? (
@@ -377,254 +440,397 @@ export default function SellerDashboard({
             You have no active listings yet. Click &quot;Check In &amp; Go Live&quot; above to drop a pin!
           </div>
         ) : (
-          <div className="grid gap-3 md:grid-cols-2">
-            {myListings.map((l) => (
-              <div key={l.id} className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                            l.mode === 'live' ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-100 text-indigo-800'
-                          }`}
-                        >
-                          {l.mode}
-                        </span>
-                        {l.isBoosted && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold text-ink">
-                            <Sparkles className="h-2.5 w-2.5" /> {l.boostTier}
+          <div className="grid gap-4 md:grid-cols-2">
+            {myListings.map((l) => {
+              const modState = l.moderation?.state || 'Active';
+              const isSuspended = modState === 'Suspended';
+              const items = getEffectiveItems(l);
+
+              return (
+                <div key={l.id} className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                              l.mode === 'live' ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-100 text-indigo-800'
+                            }`}
+                          >
+                            {l.mode}
                           </span>
-                        )}
+                          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
+                            {l.stockStatus}
+                          </span>
+                          {l.isBoosted && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold text-ink">
+                              <Sparkles className="h-2.5 w-2.5" /> {l.boostTier}
+                            </span>
+                          )}
+                          {modState === 'Hidden' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-800">
+                              <EyeOff className="h-2.5 w-2.5" /> Hidden
+                            </span>
+                          )}
+                          {modState === 'Muted' && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-purple-100 px-2 py-0.5 text-[10px] font-bold text-purple-800">
+                              <VolumeX className="h-2.5 w-2.5" /> Muted
+                            </span>
+                          )}
+                          {isSuspended && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                              <AlertTriangle className="h-2.5 w-2.5" /> Suspended
+                            </span>
+                          )}
+                        </div>
+                        <h4 className="mt-1 text-sm font-bold text-ink">{l.title}</h4>
+                        <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
+                          <MapPin className="h-3.5 w-3.5 text-lagoon-600" />
+                          <span>{l.locationName}</span>
+                        </div>
                       </div>
-                      <h4 className="mt-1 text-sm font-bold text-ink">{l.title}</h4>
-                      <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
-                        <MapPin className="h-3.5 w-3.5 text-lagoon-600" />
-                        <span>{l.locationName}</span>
+                      <span className="font-mono text-sm font-extrabold text-ink">{l.priceLabel}</span>
+                    </div>
+
+                    {l.moderation?.reason && modState !== 'Active' && (
+                      <div className="mt-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900">
+                        <b>Moderator note:</b> {l.moderation.reason}
                       </div>
-                    </div>
-                    <span className="font-mono text-sm font-extrabold text-ink">{l.priceLabel}</span>
-                  </div>
-
-                  {/* 1-Tap Stock Status Switcher (FR-LIVE-04) */}
-                  <div className="mt-3">
-                    <div className="mb-1 flex items-center justify-between text-[11px] text-slate-500">
-                      <span className="font-semibold">1-Tap Stock Update</span>
-                      <span className="font-mono">Updated {formatRelativeTime(l.lastUpdatedAt)}</span>
-                    </div>
-                    <div className="grid grid-cols-3 gap-1.5">
-                      {['Available', 'Low Stock', 'Sold Out'].map((st) => (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => handleStock(l.id, st)}
-                          className={`rounded-lg py-1.5 text-[11px] font-bold transition ${
-                            l.stockStatus === st
-                              ? st === 'Available'
-                                ? 'bg-emerald-600 text-white'
-                                : st === 'Low Stock'
-                                  ? 'bg-amber-500 text-ink'
-                                  : 'bg-rose-600 text-white'
-                              : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                          }`}
-                        >
-                          {st}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Controls */}
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                  <div className="flex flex-wrap gap-1.5">
-                    {!l.isBoosted && (
-                      <button
-                        type="button"
-                        onClick={() => setBoostTarget(l)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-200"
-                      >
-                        <Sparkles className="h-3 w-3" /> Boost RM 1–2
-                      </button>
                     )}
-                    {l.mode === 'live' && (
+
+                    {/* Item Editor (FR-ITEM-02..05, UI-11) */}
+                    <div className="mt-3 space-y-2 rounded-xl border border-slate-100 bg-slate-50/80 p-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                          {t?.itemsEditorTitle || 'Stall Items'} ({items.length}/20)
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-[10px] text-slate-400">
+                            {formatRelativeTime(l.lastUpdatedAt)}
+                          </span>
+                          {!isSuspended && (
+                            <button
+                              type="button"
+                              onClick={() => setNewItemForListing(newItemForListing === l.id ? null : l.id)}
+                              className="inline-flex items-center gap-0.5 rounded-lg bg-lagoon-600 px-2 py-1 text-[10px] font-bold text-white hover:bg-lagoon-700"
+                            >
+                              <Plus className="h-3 w-3" /> Add Item
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {newItemForListing === l.id && (
+                        <form onSubmit={(e) => handleAddItem(e, l.id)} className="grid grid-cols-12 gap-1.5 rounded-xl border border-lagoon-200 bg-white p-2">
+                          <input
+                            type="text"
+                            required
+                            minLength={2}
+                            maxLength={60}
+                            placeholder="Item name"
+                            value={newItemName}
+                            onChange={(e) => setNewItemName(e.target.value)}
+                            className="col-span-6 rounded-lg border border-slate-300 px-2 py-1 text-xs"
+                          />
+                          <input
+                            type="number"
+                            step="0.50"
+                            min="0.10"
+                            required
+                            placeholder="RM"
+                            value={newItemPrice}
+                            onChange={(e) => setNewItemPrice(e.target.value)}
+                            className="col-span-3 rounded-lg border border-slate-300 px-2 py-1 font-mono text-xs"
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            max="999"
+                            required
+                            placeholder="Qty"
+                            value={newItemStock}
+                            onChange={(e) => setNewItemStock(e.target.value)}
+                            className="col-span-3 rounded-lg border border-slate-300 px-2 py-1 font-mono text-xs"
+                          />
+                          <div className="col-span-12 flex justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setNewItemForListing(null)}
+                              className="rounded-lg px-2.5 py-1 text-[11px] font-semibold text-slate-500"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="submit"
+                              className="rounded-lg bg-lagoon-600 px-3 py-1 text-[11px] font-bold text-white"
+                            >
+                              Save Item
+                            </button>
+                          </div>
+                        </form>
+                      )}
+
+                      <div className="space-y-1.5">
+                        {items.map((item) => (
+                          <div key={item.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs">
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate font-bold text-ink">{item.name}</div>
+                              <div className="font-mono text-[11px] text-slate-500">
+                                RM {Number(item.price).toFixed(2)} ·{' '}
+                                <span className={item.isAvailable && item.stock > 0 ? 'text-emerald-700' : 'text-rose-600'}>
+                                  {item.isAvailable && item.stock > 0 ? `${item.stock} in stock` : 'Unavailable'}
+                                </span>
+                              </div>
+                            </div>
+
+                            {!item.legacy && !isSuspended && (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustStock(l.id, item.id, -1)}
+                                  aria-label={`Decrease ${item.name} stock`}
+                                  className="flex h-6 w-6 items-center justify-center rounded border border-slate-200 bg-slate-50 hover:bg-slate-100"
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                                <span className="w-6 text-center font-mono text-xs font-bold">{item.stock}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustStock(l.id, item.id, 1)}
+                                  aria-label={`Increase ${item.name} stock`}
+                                  className="flex h-6 w-6 items-center justify-center rounded border border-slate-200 bg-slate-50 hover:bg-slate-100"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleItemAvailability(l.id, item)}
+                                  className={`ml-1 rounded px-2 py-1 text-[10px] font-bold ${
+                                    item.isAvailable ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                                  }`}
+                                >
+                                  {item.isAvailable ? 'On' : 'Off'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingItem({
+                                      listingId: l.id,
+                                      itemId: item.id,
+                                      name: item.name,
+                                      price: String(item.price)
+                                    })
+                                  }
+                                  title="Edit item"
+                                  className="rounded p-1 text-slate-400 hover:text-ink"
+                                >
+                                  <Edit3 className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteItem(l.id, item)}
+                                  title="Remove item"
+                                  className="rounded p-1 text-slate-400 hover:text-rose-600"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Controls */}
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                    <div className="flex flex-wrap gap-1.5">
+                      {!l.isBoosted && !isSuspended && (
+                        <button
+                          type="button"
+                          onClick={() => setBoostTarget(l)}
+                          className="inline-flex items-center gap-1 rounded-lg bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-200"
+                        >
+                          <Sparkles className="h-3 w-3" /> Boost RM 1–2
+                        </button>
+                      )}
+                      {l.mode === 'live' && !isSuspended && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMoveTarget(l);
+                            setMoveLandmarkId(l.landmarkId || 'anjung');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <MapPin className="h-3 w-3" /> Move Pin
+                        </button>
+                      )}
                       <button
                         type="button"
-                        onClick={() => {
-                          setMoveTarget(l);
-                          setMoveLandmarkId(l.landmarkId || 'anjung');
-                        }}
+                        onClick={() => openEdit(l)}
                         className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
                       >
-                        <MapPin className="h-3 w-3" /> Move Pin
+                        <Edit3 className="h-3 w-3" /> Edit Stall
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => openEdit(l)}
-                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <Edit3 className="h-3 w-3" /> Edit
-                    </button>
-                  </div>
+                    </div>
 
-                  <div className="flex items-center gap-2">
-                    {l.mode === 'live' && l.expiresAt && (
-                      <span className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-500">
-                        <Clock className="h-3 w-3" /> {formatCountdown(l.expiresAt)}
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await api.deleteListing(l.id);
-                        onToast('Listing removed.');
-                        onRefresh();
-                      }}
-                      className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                      title="Delete listing"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    <div className="flex items-center gap-2">
+                      {l.mode === 'live' && l.expiresAt && (
+                        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-500">
+                          <Clock className="h-3 w-3" /> {formatCountdown(l.expiresAt)}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await api.deleteListing(l.id);
+                          onToast('Listing removed.');
+                          onRefresh();
+                        }}
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                        title="Delete listing"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
 
-      {/* Incoming Reservations & Enquiries */}
-      <div className="grid gap-5 lg:grid-cols-2">
-        <section className="rounded-2xl border border-slate-200 bg-white p-4">
-          <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-            Incoming Pre-Orders ({myReservations.length})
-          </h3>
-          <div className="mt-3 space-y-2.5">
-            {myReservations.length === 0 ? (
-              <p className="text-xs text-slate-400">No reservations yet.</p>
-            ) : (
-              myReservations.map((r) => (
-                <div key={r.id} className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-ink">
-                      {r.quantity}x {r.listingTitle}
-                    </span>
-                    <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 shadow-sm">
-                      {r.status}
-                    </span>
+      {/* Incoming Reservations */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-4">
+        <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+          Incoming Pre-Orders ({myReservations.length})
+        </h3>
+        <div className="mt-3 grid gap-2.5 md:grid-cols-2">
+          {myReservations.length === 0 ? (
+            <p className="text-xs text-slate-400">No reservations yet.</p>
+          ) : (
+            myReservations.map((r) => (
+              <div key={r.id} className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-ink">
+                    {r.quantity}x {r.listingTitle}
+                  </span>
+                  <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-slate-700 shadow-sm">
+                    {r.status}
+                  </span>
+                </div>
+                {Array.isArray(r.items) && r.items.length > 0 && (
+                  <div className="mt-1 text-[11px] font-medium text-lagoon-800">
+                    Items: {r.items.map((it) => `${it.qty}x ${it.name}`).join(', ')}
                   </div>
-                  <div className="mt-1 text-slate-600">
-                    Buyer: <b>{r.buyerName}</b> · Slot: <span className="font-mono">{r.pickupSlot}</span>
-                  </div>
-                  {r.note && <div className="mt-1 italic text-slate-500">&quot;{r.note}&quot;</div>}
-                  {r.status === 'Pending' && (
-                    <div className="mt-2 flex gap-2">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await api.updateReservation(r.id, 'Accepted');
-                          onToast('Reservation accepted!');
-                          onRefresh();
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white"
-                      >
-                        <CheckCircle2 className="h-3 w-3" /> Accept
-                      </button>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await api.updateReservation(r.id, 'Declined');
-                          onToast('Reservation declined.');
-                          onRefresh();
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-rose-100 px-2.5 py-1 text-[11px] font-bold text-rose-700"
-                      >
-                        <XCircle className="h-3 w-3" /> Decline
-                      </button>
-                    </div>
-                  )}
-                  {r.status === 'Accepted' && (
+                )}
+                <div className="mt-1 text-slate-600">
+                  Buyer: <b>{r.buyerName}</b> · Slot: <span className="font-mono">{r.pickupSlot}</span>
+                </div>
+                {r.note && <div className="mt-1 italic text-slate-500">&quot;{r.note}&quot;</div>}
+                {r.status === 'Pending' && (
+                  <div className="mt-2 flex gap-2">
                     <button
                       type="button"
                       onClick={async () => {
-                        await api.updateReservation(r.id, 'Fulfilled');
-                        onToast('Marked as fulfilled!');
+                        await api.updateReservation(r.id, 'Accepted');
+                        onToast('Reservation accepted & stock updated!');
                         onRefresh();
                       }}
-                      className="mt-2 rounded-lg bg-lagoon-600 px-2.5 py-1 text-[11px] font-bold text-white"
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white"
                     >
-                      Mark Fulfilled
+                      <CheckCircle2 className="h-3 w-3" /> Accept
                     </button>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-        </section>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.updateReservation(r.id, 'Declined');
+                        onToast('Reservation declined.');
+                        onRefresh();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg bg-rose-100 px-2.5 py-1 text-[11px] font-bold text-rose-700"
+                    >
+                      <XCircle className="h-3 w-3" /> Decline
+                    </button>
+                  </div>
+                )}
+                {r.status === 'Accepted' && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.updateReservation(r.id, 'Fulfilled');
+                      onToast('Marked as fulfilled!');
+                      onRefresh();
+                    }}
+                    className="mt-2 rounded-lg bg-lagoon-600 px-2.5 py-1 text-[11px] font-bold text-white"
+                  >
+                    Mark Fulfilled
+                  </button>
+                )}
+              </div>
+            ))
+          )}
+        </div>
+      </section>
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-4">
-          <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-            Buyer Enquiries ({myEnquiries.length})
-          </h3>
-          <div className="mt-3 space-y-2.5">
-            {myEnquiries.length === 0 ? (
-              <p className="text-xs text-slate-400">No enquiries yet.</p>
-            ) : (
-              myEnquiries.map((eq) => (
-                <div key={eq.id} className="rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs">
-                  <div className="font-bold text-ink">{eq.buyerName} · {eq.listingTitle}</div>
-                  <div className="mt-1 text-slate-700">&quot;{eq.message}&quot;</div>
-                  {eq.reply ? (
-                    <div className="mt-1.5 rounded-lg bg-emerald-50 px-2.5 py-1.5 text-emerald-800">
-                      <b>Your reply:</b> {eq.reply}
-                    </div>
-                  ) : (
-                    <div className="mt-2 flex gap-1.5">
-                      <input
-                        type="text"
-                        placeholder="Type reply..."
-                        value={replyTexts[eq.id] || ''}
-                        onChange={(e) => setReplyTexts({ ...replyTexts, [eq.id]: e.target.value })}
-                        className="flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs"
-                      />
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          if (!replyTexts[eq.id]?.trim()) return;
-                          await api.replyEnquiry(eq.id, replyTexts[eq.id]);
-                          onToast('Reply sent!');
-                          onRefresh();
-                        }}
-                        className="inline-flex items-center gap-1 rounded-lg bg-ink px-3 py-1 text-[11px] font-bold text-white"
-                      >
-                        <Send className="h-3 w-3" /> Reply
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))
-            )}
-          </div>
-        </section>
-      </div>
+      {/* Edit Item Modal */}
+      {editingItem && (
+        <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-ink/40 p-4">
+          <form onSubmit={handleSaveItemEdit} className="w-full max-w-sm space-y-3 rounded-3xl bg-white p-5 shadow-2xl">
+            <h3 className="text-sm font-extrabold text-ink">Edit Stall Item</h3>
+            <input
+              type="text"
+              required
+              minLength={2}
+              maxLength={60}
+              value={editingItem.name}
+              onChange={(e) => setEditingItem({ ...editingItem, name: e.target.value })}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+            />
+            <input
+              type="number"
+              step="0.50"
+              min="0.10"
+              required
+              value={editingItem.price}
+              onChange={(e) => setEditingItem({ ...editingItem, price: e.target.value })}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingItem(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-bold text-slate-600"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-bold text-white">
+                Save
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
-      {/* Peak-Hour Boost Modal (FR-BOOST-01) */}
+      {/* Peak-Hour Boost Modal */}
       {boostTarget && (
-        <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-ink/50 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-ink/40 p-4">
           <div className="w-full max-w-sm rounded-3xl bg-white p-5 shadow-2xl">
             <div className="flex items-center gap-2 text-amber-600">
               <Sparkles className="h-5 w-5" />
               <h3 className="text-base font-extrabold text-ink">Peak-Hour Pin Boost</h3>
             </div>
             <p className="mt-1 text-xs text-slate-600">
-              Highlight <b>{boostTarget.title}</b> with a golden map halo and top feed placement during busy lunch/event hours.
+              Highlight <b>{boostTarget.title}</b> with a golden map halo and top feed placement during busy hours.
             </p>
             <div className="mt-4 space-y-2">
               <button
                 type="button"
                 onClick={() => handleBoost('rm1')}
-                className="flex w-full items-center justify-between rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-left transition hover:bg-amber-100"
+                className="flex w-full items-center justify-between rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-left hover:bg-amber-100"
               >
                 <div>
                   <div className="text-xs font-extrabold text-ink">1-Hour Lunch Rush Boost</div>
@@ -635,7 +841,7 @@ export default function SellerDashboard({
               <button
                 type="button"
                 onClick={() => handleBoost('rm2')}
-                className="flex w-full items-center justify-between rounded-2xl border border-amber-400 bg-amber-100/70 p-3.5 text-left transition hover:bg-amber-200/70"
+                className="flex w-full items-center justify-between rounded-2xl border border-amber-400 bg-amber-100/70 p-3.5 text-left hover:bg-amber-200/70"
               >
                 <div>
                   <div className="text-xs font-extrabold text-ink">3-Hour Event Peak Boost</div>
@@ -644,9 +850,6 @@ export default function SellerDashboard({
                 <span className="font-mono text-sm font-extrabold text-amber-900">RM 2.00</span>
               </button>
             </div>
-            <p className="mt-3 text-[10px] text-slate-400">
-              MVP Pilot Note: Payment is simulated for prototype demonstration; no real charge occurs.
-            </p>
             <button
               type="button"
               onClick={() => setBoostTarget(null)}
@@ -658,9 +861,9 @@ export default function SellerDashboard({
         </div>
       )}
 
-      {/* Move Live Pin Modal (FR-LIVE-03) */}
+      {/* Move Live Pin Modal */}
       {moveTarget && (
-        <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-ink/50 p-4 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-ink/40 p-4">
           <div className="w-full max-w-sm rounded-3xl bg-white p-5 shadow-2xl">
             <h3 className="text-sm font-extrabold text-ink">Update Live Stall Location</h3>
             <p className="mt-1 text-xs text-slate-500">Moved to another faculty or walkway? Update your pin in 1 tap.</p>

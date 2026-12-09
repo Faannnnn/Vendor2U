@@ -1,6 +1,6 @@
 # Vendor2U (V2U) — UMS Campus Marketplace Prototype
 
-Location-based campus marketplace prototype for **Universiti Malaysia Sabah (UMS), Kota Kinabalu**, built directly from [`sourcedoc/srs/Vendor2U_SRS.md`](./sourcedoc/srs/Vendor2U_SRS.md).
+Location-based campus marketplace prototype for **Universiti Malaysia Sabah (UMS), Kota Kinabalu**, built from [`sourcedoc/srs/Vendor2U_SRS.md`](./sourcedoc/srs/Vendor2U_SRS.md) (v1.0) and [`sourcedoc/srs/Vendor2U_SRS_Update_v1.1.md`](./sourcedoc/srs/Vendor2U_SRS_Update_v1.1.md) (v1.1).
 
 ## Quick Start (For Teammates & Contributors)
 
@@ -32,18 +32,11 @@ Location-based campus marketplace prototype for **Universiti Malaysia Sabah (UMS
 npm run build
 ```
 
-## Contributing Improvements
-1. Create a feature branch: `git checkout -b feat/your-feature-name`
-2. Make your changes and test locally (`npm run build` + test both servers).
-3. Commit and push: `git push -u origin feat/your-feature-name`
-4. Open a Pull Request on GitHub!
-
-## Implemented SRS Modules
-- **FR-AUTH (`backend/server.js`, `frontend/src/components/AuthModal.jsx`)**: Buyer/Seller registration (no SSM required), login/logout, password reset, profile role switch, and 1-click demo accounts (including `Hamizan (S2-05)`).
-- **FR-DISC (`frontend/src/components/CampusMap.jsx`, `frontend/src/App.jsx`)**: Interactive Leaflet UMS campus map, Live vs. Passive pins, keyword search, category filter, and Haversine nearby-radius filtering (`300m`, `500m`, `1km`).
-- **FR-LIVE & FR-STOCK (`frontend/src/components/SellerDashboard.jsx`, `frontend/src/components/ListingCard.jsx`)**: Seller check-in with operating duration, 1-tap stock status updates (`Available` / `Low Stock` / `Sold Out`), live pin relocation, last-updated timestamps, stale warning (`>45m`), and automatic background expiry worker (`CON-TECH-02`).
-- **FR-PASS**: Persistent listings for second-hand goods and handmade items with UMS campus meetup points.
-- **FR-COMM & FR-PRE (`frontend/src/components/ListingDetailModal.jsx`, `frontend/src/components/MyActivityView.jsx`)**: Seller WhatsApp/call links, structured Direct Enquiries, and Pre-Order reservations with campus pickup slots.
-- **FR-BOOST**: Optional simulated RM 1 (1h) / RM 2 (3h) Peak-Hour Pin Boost with golden map/feed priority.
-- **FR-MOD & FR-NOTIF (`frontend/src/components/AdminConsole.jsx`)**: Listing reporting, Moderator review/removal console, 8-listing seller limit, and stock/expiry alerts.
-- **LOC-01**: English (`EN`) and Bahasa Melayu (`MS`) language toggle.
+## Implemented SRS Modules (v1.0 + v1.1)
+- **FR-AUTH (`backend/server.js`, `frontend/src/components/AuthModal.jsx`)**: Buyer/Seller registration (no SSM required), login/logout, password reset, profile role switch, stateless HMAC tokens, and 1-click demo accounts (`Aisyah Rahman`, `Hamizan (S2-05)`, `V2U Moderator` with `role: "mod"`).
+- **FR-ACT (`backend/server.js`, `frontend/src/components/MyActivityView.jsx`)**: Append-only `activities` collection capped at 200 per account, strict per-account read scoping (`GET /api/activities`), and seeded seller/buyer history.
+- **FR-MOD (`backend/server.js`, `frontend/src/components/AdminConsole.jsx`)**: `mod`-only navigation & API enforcement (`isModerator`), force-hide/restore, force-remove, bounded suspension (15m–24h), mute/unmute, stale-flag approval with 45m cooldown, and `auditLog`.
+- **FR-ITEM (`shared/stallUtils.js`, `backend/server.js`, `frontend/src/components/SellerDashboard.jsx`, `frontend/src/components/ListingDetailModal.jsx`)**: Multi-item stalls (`items[]`), derived stall `stockStatus` & `priceLabel`, seller Item Editor (−/+ stock, add/edit/remove), buyer item quantity steppers, and reservation stock decrement/restore.
+- **FR-CHAT (`backend/server.js`, `frontend/src/components/InboxView.jsx`, `frontend/src/components/ChatThread.jsx`)**: Participant-only threaded chat (`chats[]`), Inbox tab with unread badges, 2.5s polling with `visibilitychange` pause, quick-reply chips, item context chips, and seller mute guard.
+- **FR-MAP & FR-PIN (`frontend/src/components/CampusMap.jsx`, `frontend/src/components/PinOverflowMenu.jsx`)**: Listing-to-map scroll & `flyTo` focus with occlusion offset, blur-free docked stall sheet (bottom sheet on mobile, side panel on desktop), and `PIN_PROXIMITY_PX = 5` overlapping-pin selector with co-located Anjung Siswa stalls.
+- **FR-DISC, FR-LIVE, FR-PASS, FR-BOOST, LOC-01**: Interactive UMS campus map, radius filtering (`300m`, `500m`, `1km`), background expiry worker, simulated RM 1–2 peak boost, and English (`EN`) / Bahasa Melayu (`MS`) toggle.

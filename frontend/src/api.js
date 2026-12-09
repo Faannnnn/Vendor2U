@@ -36,6 +36,10 @@ export const api = {
   resetPassword: (email, newPassword) =>
     request('/auth/reset-password', { method: 'POST', body: JSON.stringify({ email, newPassword }) }),
 
+  // Activity Log (SWI-05)
+  getActivities: () => request('/activities'),
+
+  // Listings & Items (SWI-16..19)
   getListings: (params = {}) => {
     const qs = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {
@@ -54,20 +58,51 @@ export const api = {
     request(`/listings/${id}/boost`, { method: 'POST', body: JSON.stringify({ tier }) }),
   followListing: (id) => request(`/listings/${id}/follow`, { method: 'POST' }),
 
+  addItem: (listingId, payload) =>
+    request(`/listings/${listingId}/items`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateItem: (listingId, itemId, payload) =>
+    request(`/listings/${listingId}/items/${itemId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  deleteItem: (listingId, itemId) =>
+    request(`/listings/${listingId}/items/${itemId}`, { method: 'DELETE' }),
+  adjustItemStock: (listingId, itemId, delta) =>
+    request(`/listings/${listingId}/items/${itemId}/stock`, { method: 'PATCH', body: JSON.stringify({ delta }) }),
+
+  // Reservations (SWI-20)
   getReservations: () => request('/reservations'),
   createReservation: (payload) => request('/reservations', { method: 'POST', body: JSON.stringify(payload) }),
   updateReservation: (id, status) =>
     request(`/reservations/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
 
-  getEnquiries: () => request('/enquiries'),
-  createEnquiry: (payload) => request('/enquiries', { method: 'POST', body: JSON.stringify(payload) }),
-  replyEnquiry: (id, reply) =>
-    request(`/enquiries/${id}/reply`, { method: 'PATCH', body: JSON.stringify({ reply }) }),
+  // Chat Console (SWI-11..15)
+  getChats: () => request('/chats'),
+  openChat: (listingId, itemContext = []) =>
+    request('/chats', { method: 'POST', body: JSON.stringify({ listingId, itemContext }) }),
+  getChatMessages: (chatId, since) => {
+    const qs = since ? `?since=${encodeURIComponent(since)}` : '';
+    return request(`/chats/${chatId}/messages${qs}`);
+  },
+  sendChatMessage: (chatId, body) =>
+    request(`/chats/${chatId}/messages`, { method: 'POST', body: JSON.stringify({ body }) }),
+  markChatRead: (chatId) => request(`/chats/${chatId}/read`, { method: 'POST' }),
 
+  // Legacy enquiries
+  getEnquiries: () => request('/enquiries'),
+
+  // Moderation (SWI-06..10)
   getReports: () => request('/reports'),
   createReport: (payload) => request('/reports', { method: 'POST', body: JSON.stringify(payload) }),
-  resolveReport: (id, action) =>
-    request(`/reports/${id}`, { method: 'PATCH', body: JSON.stringify({ action }) }),
+  getModListings: () => request('/mod/listings'),
+  setListingVisibility: (id, action, reason) =>
+    request(`/mod/listings/${id}/visibility`, { method: 'PATCH', body: JSON.stringify({ action, reason }) }),
+  suspendListing: (id, durationMinutes, reason) =>
+    request(`/mod/listings/${id}/suspend`, { method: 'POST', body: JSON.stringify({ durationMinutes, reason }) }),
+  muteListing: (id, muted, reason) =>
+    request(`/mod/listings/${id}/mute`, { method: 'POST', body: JSON.stringify({ muted, reason }) }),
+  resolveModReport: (id, action, reason) =>
+    request(`/mod/reports/${id}`, { method: 'PATCH', body: JSON.stringify({ action, reason }) }),
+  clearListingFlag: (id, reason) =>
+    request(`/mod/listings/${id}/clear-flag`, { method: 'POST', body: JSON.stringify({ reason }) }),
+  getAuditLog: () => request('/audit'),
 
   getNotifications: () => request('/notifications'),
   markAllNotificationsRead: () => request('/notifications/read-all', { method: 'POST' }),

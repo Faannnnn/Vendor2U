@@ -3,6 +3,7 @@ export const translations = {
     appTagline: 'UMS Campus Live & Passive Marketplace',
     discover: 'Discover',
     sellerStudio: 'Seller Studio',
+    inbox: 'Inbox',
     orders: 'My Activity',
     admin: 'Moderation',
     searchPlaceholder: 'Search mochi, nasi lemak, calculator, FKI...',
@@ -21,14 +22,30 @@ export const translations = {
     signOut: 'Sign Out',
     checkInLive: 'Go Live (Check In)',
     createPassive: 'Post Passive Item',
-    reservePickup: 'Reserve & Pick Pickup Slot',
-    sendEnquiry: 'Send Direct Enquiry',
-    reportListing: 'Report Listing'
+    reservePickup: 'Reserve Selected Items',
+    sendEnquiry: 'Direct Enquiry',
+    reportListing: 'Report Listing',
+    activityTimeline: 'Activity History',
+    activityEmpty: 'No activity recorded yet for your account.',
+    stallsHere: 'stalls at this location',
+    selectItemsHint: 'Select items & quantities below:',
+    chatQuickReplies: ['Still available?', 'On my way to Anjung Siswa', 'Can you hold 1 for me?'],
+    chatPlaceholder: 'Type a message (Enter to send)...',
+    chatSend: 'Send',
+    chatEmpty: 'Select a conversation or tap Direct Enquiry on any stall.',
+    chatReconnecting: 'Reconnecting…',
+    chatJumpLatest: 'Jump to latest',
+    chatMutedBanner: 'Your stall is muted. You cannot reply until a moderator restores it.',
+    modConsoleTitle: 'Moderation & Trust Console',
+    modAuditTitle: 'Moderator Audit Trail',
+    modStaleQueue: 'Stale-Flag Queue (>45m)',
+    itemsEditorTitle: 'Stall Items'
   },
   ms: {
     appTagline: 'Pasaran Kampus Langsung & Pasif UMS',
     discover: 'Teroka',
     sellerStudio: 'Studio Penjual',
+    inbox: 'Peti Masuk',
     orders: 'Aktiviti Saya',
     admin: 'Moderasi',
     searchPlaceholder: 'Cari mochi, nasi lemak, kalkulator, FKI...',
@@ -47,11 +64,30 @@ export const translations = {
     signOut: 'Log Keluar',
     checkInLive: 'Daftar Masuk Langsung',
     createPassive: 'Iklan Pasif Baru',
-    reservePickup: 'Tempah & Pilih Slot Ambil',
-    sendEnquiry: 'Hantar Pertanyaan Terus',
-    reportListing: 'Lapor Iklan'
+    reservePickup: 'Tempah Item Dipilih',
+    sendEnquiry: 'Pertanyaan Terus',
+    reportListing: 'Lapor Iklan',
+    activityTimeline: 'Sejarah Aktiviti',
+    activityEmpty: 'Tiada aktiviti direkodkan lagi untuk akaun anda.',
+    stallsHere: 'gerai di lokasi ini',
+    selectItemsHint: 'Pilih item & kuantiti di bawah:',
+    chatQuickReplies: ['Masih ada lagi?', 'Saya dalam perjalanan ke Anjung Siswa', 'Boleh simpan 1 untuk saya?'],
+    chatPlaceholder: 'Taip mesej (Enter untuk hantar)...',
+    chatSend: 'Hantar',
+    chatEmpty: 'Pilih perbualan atau tekan Pertanyaan Terus pada mana-mana gerai.',
+    chatReconnecting: 'Menyambung semula…',
+    chatJumpLatest: 'Lompat ke terkini',
+    chatMutedBanner: 'Gerai anda dibisukan. Anda tidak boleh membalas sehingga moderator memulihkannya.',
+    modConsoleTitle: 'Konsol Moderasi & Kepercayaan',
+    modAuditTitle: 'Jejak Audit Moderator',
+    modStaleQueue: 'Baris Gilir Status Lama (>45m)',
+    itemsEditorTitle: 'Item Gerai'
   }
 };
+
+export function tr(lang, key) {
+  return translations[lang]?.[key] ?? translations.en[key] ?? key;
+}
 
 export function formatRelativeTime(isoString) {
   if (!isoString) return '';

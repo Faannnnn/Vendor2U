@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Search,
   MapPin,
@@ -10,7 +10,8 @@ import {
   LogIn,
   Languages,
   Radio,
-  Package
+  Package,
+  MessageCircle
 } from 'lucide-react';
 import { api, getToken, setToken } from './api';
 import { translations } from './i18n';
@@ -20,6 +21,7 @@ import ListingDetailModal from './components/ListingDetailModal';
 import SellerDashboard from './components/SellerDashboard';
 import AdminConsole from './components/AdminConsole';
 import MyActivityView from './components/MyActivityView';
+import InboxView from './components/InboxView';
 import AuthModal from './components/AuthModal';
 
 const CATEGORIES = ['all', 'Food Stall', 'Pop-up Booth', 'Store', 'Individual Seller', 'Second-hand', 'Handmade'];
@@ -28,21 +30,27 @@ export default function App() {
   const [lang, setLang] = useState('en');
   const t = translations[lang];
 
-  const [activeTab, setActiveTab] = useState('discover'); // 'discover' | 'seller' | 'activity' | 'admin'
+  const [activeTab, setActiveTab] = useState('discover'); // 'discover' | 'seller' | 'inbox' | 'activity' | 'admin'
   const [user, setUser] = useState(null);
   const [authOpen, setAuthOpen] = useState(false);
 
   const [landmarks, setLandmarks] = useState([]);
   const [listings, setListings] = useState([]);
+  const [sellerListings, setSellerListings] = useState([]);
+  const [activities, setActivities] = useState([]);
   const [reservations, setReservations] = useState([]);
-  const [enquiries, setEnquiries] = useState([]);
+  const [chats, setChats] = useState([]);
   const [notifications, setNotifications] = useState([]);
+
+  // Chat state
+  const [activeChatId, setActiveChatId] = useState(null);
+  const [mobileChatDrawerOpen, setMobileChatDrawerOpen] = useState(false);
 
   // Filters
   const [searchQ, setSearchQ] = useState('');
   const [modeFilter, setModeFilter] = useState('all');
   const [categoryFilter, setCategoryFilter] = useState('all');
-  const [radiusMeters, setRadiusMeters] = useState(0); // 0 = All UMS
+  const [radiusMeters, setRadiusMeters] = useState(0);
   const [buyerLocation, setBuyerLocation] = useState({
     lat: 6.0367,
     lng: 116.1186,
@@ -50,7 +58,9 @@ export default function App() {
   });
   const [gpsStatus, setGpsStatus] = useState('idle');
 
-  const [selectedListing, setSelectedListing] = useState(null);
+  // Single source of truth for stall selection (CON-TECH-11)
+  const [selectedListingId, setSelectedListingId] = useState(null);
+  const mapSectionRef = useRef(null);
   const [toast, setToast] = useState(null);
 
   const showToast = useCallback((message, type = 'success') => {
@@ -69,6 +79,13 @@ export default function App() {
     }
   }, []);
 
+  // Guard admin tab if user is not mod (FR-MOD-04)
+  useEffect(() => {
+    if (activeTab === 'admin' && user?.role !== 'mod') {
+      setActiveTab('discover');
+    }
+  }, [activeTab, user]);
+
   const fetchListings = useCallback(async () => {
     try {
       const res = await api.getListings({
@@ -79,31 +96,46 @@ export default function App() {
         lng: buyerLocation.lng,
         radiusMeters: radiusMeters > 0 ? radiusMeters : ''
       });
-      setListings(res.listings || []);
-      setSelectedListing((prev) =>
-        prev ? (res.listings || []).find((x) => x.id === prev.id) || null : null
-      );
+      const next = res.listings || [];
+      setListings(next);
+
+      setSelectedListingId((prevId) => {
+        if (prevId && !next.some((x) => x.id === prevId)) {
+          showToast('This stall is no longer available.', 'error');
+          return null;
+        }
+        return prevId;
+      });
     } catch {
       // ignore transient errors during polling
     }
-  }, [modeFilter, categoryFilter, searchQ, buyerLocation, radiusMeters]);
+  }, [modeFilter, categoryFilter, searchQ, buyerLocation, radiusMeters, showToast]);
 
   const fetchUserActivity = useCallback(async () => {
     if (!user) {
+      setActivities([]);
       setReservations([]);
-      setEnquiries([]);
+      setChats([]);
       setNotifications([]);
+      setSellerListings([]);
       return;
     }
     try {
-      const [r1, r2, r3] = await Promise.all([
+      const promises = [
+        api.getActivities(),
         api.getReservations(),
-        api.getEnquiries(),
+        api.getChats(),
         api.getNotifications()
-      ]);
-      setReservations(r1.reservations || []);
-      setEnquiries(r2.enquiries || []);
-      setNotifications(r3.notifications || []);
+      ];
+      if (user.role === 'seller') {
+        promises.push(api.getListings({ sellerId: user.id, includeOwn: 'true' }));
+      }
+      const [rAct, rRes, rChat, rNotif, rSeller] = await Promise.all(promises);
+      setActivities(rAct.activities || []);
+      setReservations(rRes.reservations || []);
+      setChats(rChat.chats || []);
+      setNotifications(rNotif.notifications || []);
+      if (rSeller) setSellerListings(rSeller.listings || []);
     } catch {
       // ignore
     }
@@ -118,11 +150,42 @@ export default function App() {
     refreshAll();
   }, [refreshAll]);
 
-  // Near-real-time stock & expiry polling (FR-STOCK-02 / NFR-PERF-04)
+  // Global 8s listing refresh (CON-09: untouched by chat 2.5s poll)
   useEffect(() => {
     const timer = setInterval(refreshAll, 8000);
     return () => clearInterval(timer);
   }, [refreshAll]);
+
+  const handleSelectListing = useCallback((listing) => {
+    if (!listing) return;
+    setSelectedListingId(listing.id);
+    if (mapSectionRef.current) {
+      const rect = mapSectionRef.current.getBoundingClientRect();
+      if (rect.top < 0 || rect.bottom > window.innerHeight) {
+        mapSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    }
+  }, []);
+
+  const handleOpenChat = async (listing, itemContext = []) => {
+    if (!user) {
+      setAuthOpen(true);
+      return;
+    }
+    try {
+      const res = await api.openChat(listing.id, itemContext);
+      setActiveChatId(res.chat.id);
+      setSelectedListingId(null);
+      await fetchUserActivity();
+      if (window.innerWidth < 768) {
+        setMobileChatDrawerOpen(true);
+      } else {
+        setActiveTab('inbox');
+      }
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
 
   const handleRequestGps = () => {
     if (!navigator.geolocation) {
@@ -156,10 +219,15 @@ export default function App() {
     }
     setToken(null);
     setUser(null);
+    setActiveChatId(null);
+    setMobileChatDrawerOpen(false);
     showToast('Signed out.');
   };
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const selectedListing = listings.find((l) => l.id === selectedListingId) || null;
+  const unreadNotifCount = notifications.filter((n) => !n.read).length;
+  const unreadChatCount = chats.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
+  const isMod = user?.role === 'mod';
 
   return (
     <div className="min-h-screen bg-canvas text-ink flex flex-col">
@@ -194,6 +262,7 @@ export default function App() {
               <Compass className="h-3.5 w-3.5 text-lagoon-600" />
               {t.discover}
             </button>
+
             <button
               type="button"
               onClick={() => setActiveTab('seller')}
@@ -204,6 +273,23 @@ export default function App() {
               <Store className="h-3.5 w-3.5 text-emerald-600" />
               {t.sellerStudio}
             </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('inbox')}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+                activeTab === 'inbox' ? 'bg-white text-ink shadow-sm' : 'text-slate-600 hover:text-ink'
+              }`}
+            >
+              <MessageCircle className="h-3.5 w-3.5 text-lagoon-600" />
+              {t.inbox}
+              {unreadChatCount > 0 && (
+                <span className="rounded-full bg-rose-600 px-1.5 py-0.2 text-[10px] font-extrabold text-white">
+                  {unreadChatCount}
+                </span>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={() => setActiveTab('activity')}
@@ -213,22 +299,25 @@ export default function App() {
             >
               <Bell className="h-3.5 w-3.5 text-amber-600" />
               {t.orders}
-              {unreadCount > 0 && (
+              {unreadNotifCount > 0 && (
                 <span className="rounded-full bg-rose-600 px-1.5 py-0.2 text-[10px] font-extrabold text-white">
-                  {unreadCount}
+                  {unreadNotifCount}
                 </span>
               )}
             </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('admin')}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
-                activeTab === 'admin' ? 'bg-white text-ink shadow-sm' : 'text-slate-600 hover:text-ink'
-              }`}
-            >
-              <Shield className="h-3.5 w-3.5 text-slate-600" />
-              {t.admin}
-            </button>
+
+            {isMod && (
+              <button
+                type="button"
+                onClick={() => setActiveTab('admin')}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+                  activeTab === 'admin' ? 'bg-white text-ink shadow-sm' : 'text-slate-600 hover:text-ink'
+                }`}
+              >
+                <Shield className="h-3.5 w-3.5 text-slate-700" />
+                {t.admin}
+              </button>
+            )}
           </nav>
 
           {/* Right Controls */}
@@ -279,7 +368,6 @@ export default function App() {
           <div className="space-y-4">
             {/* Search & Filter Toolbar */}
             <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3 shadow-sm lg:flex-row lg:items-center">
-              {/* Search Input */}
               <div className="relative flex-1">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
@@ -291,7 +379,6 @@ export default function App() {
                 />
               </div>
 
-              {/* Mode Pills */}
               <div className="flex flex-wrap items-center gap-1.5">
                 {[
                   { id: 'all', label: t.allModes, icon: null },
@@ -317,7 +404,6 @@ export default function App() {
                 })}
               </div>
 
-              {/* Category, Location & Radius */}
               <div className="flex flex-wrap items-center gap-2">
                 <select
                   value={categoryFilter}
@@ -364,20 +450,23 @@ export default function App() {
 
             {/* Split Map + Feed */}
             <div className="grid gap-4 lg:grid-cols-12">
-              {/* Interactive UMS Map */}
-              <div className="h-[340px] lg:sticky lg:top-20 lg:col-span-7 lg:h-[calc(100vh-11rem)]">
+              <div
+                ref={mapSectionRef}
+                className="h-[340px] lg:sticky lg:top-20 lg:col-span-7 lg:h-[calc(100vh-11rem)]"
+              >
                 <CampusMap
                   listings={listings}
                   buyerLocation={buyerLocation}
                   radiusMeters={radiusMeters}
-                  selectedListingId={selectedListing?.id}
-                  onSelectListing={(l) => setSelectedListing(l)}
+                  selectedListingId={selectedListingId}
+                  onSelectListing={handleSelectListing}
+                  onClearSelection={() => setSelectedListingId(null)}
                   onRequestGps={handleRequestGps}
                   gpsStatus={gpsStatus}
+                  stallsHereLabel={t.stallsHere}
                 />
               </div>
 
-              {/* Dual-Mode Listing Feed */}
               <div className="space-y-3 lg:col-span-5">
                 <div className="flex items-center justify-between px-1">
                   <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
@@ -410,8 +499,8 @@ export default function App() {
                     <ListingCard
                       key={l.id}
                       listing={l}
-                      isSelected={selectedListing?.id === l.id}
-                      onSelect={(item) => setSelectedListing(item)}
+                      isSelected={selectedListingId === l.id}
+                      onSelect={handleSelectListing}
                       t={t}
                     />
                   ))
@@ -425,27 +514,41 @@ export default function App() {
           <SellerDashboard
             user={user}
             landmarks={landmarks}
-            listings={listings}
+            listings={sellerListings.length > 0 ? sellerListings : listings}
             reservations={reservations}
-            enquiries={enquiries}
             onRefresh={refreshAll}
             onUserUpdate={setUser}
             onToast={showToast}
+            t={t}
+          />
+        )}
+
+        {activeTab === 'inbox' && (
+          <InboxView
+            user={user}
+            chats={chats}
+            activeChatId={activeChatId}
+            onSelectChat={(id) => setActiveChatId(id)}
+            isMobileDrawer={false}
+            onRefreshChats={fetchUserActivity}
+            onToast={showToast}
+            t={t}
           />
         )}
 
         {activeTab === 'activity' && (
           <MyActivityView
             user={user}
+            activities={activities}
             reservations={reservations}
-            enquiries={enquiries}
             notifications={notifications}
             onRefresh={refreshAll}
+            t={t}
           />
         )}
 
-        {activeTab === 'admin' && (
-          <AdminConsole user={user} listings={listings} onRefresh={refreshAll} onToast={showToast} />
+        {activeTab === 'admin' && isMod && (
+          <AdminConsole user={user} onRefresh={refreshAll} onToast={showToast} t={t} />
         )}
       </main>
 
@@ -454,8 +557,9 @@ export default function App() {
         {[
           { id: 'discover', label: t.discover, icon: Compass },
           { id: 'seller', label: t.sellerStudio, icon: Store },
-          { id: 'activity', label: t.orders, icon: Bell, badge: unreadCount },
-          { id: 'admin', label: t.admin, icon: Shield }
+          { id: 'inbox', label: t.inbox, icon: MessageCircle, badge: unreadChatCount },
+          { id: 'activity', label: t.orders, icon: Bell, badge: unreadNotifCount },
+          ...(isMod ? [{ id: 'admin', label: t.admin, icon: Shield }] : [])
         ].map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
@@ -480,15 +584,32 @@ export default function App() {
         })}
       </nav>
 
-      {/* Listing Detail Modal */}
+      {/* Docked Stall Sheet (CR-05, CR-03) */}
       <ListingDetailModal
         listing={selectedListing}
         user={user}
-        onClose={() => setSelectedListing(null)}
+        onClose={() => setSelectedListingId(null)}
         onRequireAuth={() => setAuthOpen(true)}
+        onOpenChat={handleOpenChat}
         onRefresh={refreshAll}
         onToast={showToast}
+        t={t}
       />
+
+      {/* Mobile Slide-Over Chat Drawer */}
+      {mobileChatDrawerOpen && (
+        <InboxView
+          user={user}
+          chats={chats}
+          activeChatId={activeChatId}
+          onSelectChat={(id) => setActiveChatId(id)}
+          isMobileDrawer={true}
+          onCloseMobileDrawer={() => setMobileChatDrawerOpen(false)}
+          onRefreshChats={fetchUserActivity}
+          onToast={showToast}
+          t={t}
+        />
+      )}
 
       {/* Auth Modal */}
       <AuthModal
