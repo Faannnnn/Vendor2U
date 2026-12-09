@@ -39,7 +39,21 @@ export const translations = {
     modConsoleTitle: 'Moderation & Trust Console',
     modAuditTitle: 'Moderator Audit Trail',
     modStaleQueue: 'Stale-Flag Queue (>45m)',
-    itemsEditorTitle: 'Stall Items'
+    itemsEditorTitle: 'Stall Items',
+    prefillDemo: 'Prefill Demo',
+    selectSamplePhoto: 'Select Sample Photo',
+    clearPhoto: 'Remove Photo',
+    useMyGps: 'Use My GPS',
+    locatingGps: 'Locating...',
+    nearPrefix: 'Near',
+    pinOutsideBounds: 'Pin must be inside the UMS campus area.',
+    addAnotherItem: '+ Add Another Item',
+    priceRangePreview: 'Computed price range',
+    duplicateItemWarning: 'Two items share the same name.',
+    lastRowGuard: 'At least one item is required.',
+    visibleToBuyers: 'Visible to buyers',
+    notVisibleToBuyers: 'Not visible',
+    manageItems: 'Manage items'
   },
   ms: {
     appTagline: 'Pasaran Kampus Langsung & Pasif UMS',
@@ -81,7 +95,21 @@ export const translations = {
     modConsoleTitle: 'Konsol Moderasi & Kepercayaan',
     modAuditTitle: 'Jejak Audit Moderator',
     modStaleQueue: 'Baris Gilir Status Lama (>45m)',
-    itemsEditorTitle: 'Item Gerai'
+    itemsEditorTitle: 'Item Gerai',
+    prefillDemo: 'Isi Data Demo',
+    selectSamplePhoto: 'Pilih Foto Contoh',
+    clearPhoto: 'Buang Foto',
+    useMyGps: 'Guna GPS Saya',
+    locatingGps: 'Mengesan...',
+    nearPrefix: 'Berhampiran',
+    pinOutsideBounds: 'Pin mesti berada dalam kawasan kampus UMS.',
+    addAnotherItem: '+ Tambah Item Lain',
+    priceRangePreview: 'Julat harga dikira',
+    duplicateItemWarning: 'Dua item mempunyai nama yang sama.',
+    lastRowGuard: 'Sekurang-kurangnya satu item diperlukan.',
+    visibleToBuyers: 'Kelihatan kepada pembeli',
+    notVisibleToBuyers: 'Tidak kelihatan',
+    manageItems: 'Urus item'
   }
 };
 

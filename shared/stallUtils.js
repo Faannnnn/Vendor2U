@@ -63,3 +63,90 @@ export function deriveStallStatus(listing) {
     priceLabel
   };
 }
+
+export const PIN_PROXIMITY_PX = 5;
+
+function remainingBoostMs(listing, nowMs) {
+  if (!listing?.isBoosted || !listing?.boostedUntil) return 0;
+  const end = Date.parse(listing.boostedUntil);
+  if (!Number.isFinite(end)) return 0;
+  return Math.max(0, end - nowMs);
+}
+
+/**
+ * Deterministic primary-pin election comparator (FR-PIN-14):
+ * 1. Peak Boost active
+ * 2. Longer remaining boost time
+ * 3. Smaller distanceMeters (when both non-null)
+ * 4. Most recent lastUpdatedAt
+ * 5. Lexicographic id
+ */
+export function comparePinPriority(a, b, nowMs = Date.now()) {
+  const aBoost = Boolean(a?.isBoosted);
+  const bBoost = Boolean(b?.isBoosted);
+  if (aBoost !== bBoost) return aBoost ? -1 : 1;
+
+  const aRem = remainingBoostMs(a, nowMs);
+  const bRem = remainingBoostMs(b, nowMs);
+  if (aRem !== bRem) return bRem - aRem;
+
+  const aDist = a?.distanceMeters;
+  const bDist = b?.distanceMeters;
+  if (
+    typeof aDist === 'number' &&
+    Number.isFinite(aDist) &&
+    typeof bDist === 'number' &&
+    Number.isFinite(bDist) &&
+    aDist !== bDist
+  ) {
+    return aDist - bDist;
+  }
+
+  const aUpdated = Date.parse(a?.lastUpdatedAt || 0) || 0;
+  const bUpdated = Date.parse(b?.lastUpdatedAt || 0) || 0;
+  if (aUpdated !== bUpdated) return bUpdated - aUpdated;
+
+  return String(a?.id || '').localeCompare(String(b?.id || ''));
+}
+
+/**
+ * Group listings into screen-proximity stacks (CR-07, FR-PIN-10..16, CON-18).
+ * Returns [{ primary, point, members, size }] with members[0] === primary.
+ */
+export function buildPinStackGroups(listings, toPoint, threshold = PIN_PROXIMITY_PX, nowMs = Date.now()) {
+  if (!Array.isArray(listings) || typeof toPoint !== 'function') return [];
+
+  const points = [];
+  for (const listing of listings) {
+    if (!listing) continue;
+    const lat = Number(listing.lat);
+    const lng = Number(listing.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+    const p = toPoint([lat, lng]);
+    if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) continue;
+    points.push({ listing, p });
+  }
+
+  points.sort((a, b) => comparePinPriority(a.listing, b.listing, nowMs));
+
+  const groups = [];
+  for (const entry of points) {
+    const host = groups.find((g) => {
+      const dx = g.primary.p.x - entry.p.x;
+      const dy = g.primary.p.y - entry.p.y;
+      return Math.hypot(dx, dy) <= threshold;
+    });
+    if (host) {
+      host.members.push(entry);
+    } else {
+      groups.push({ primary: entry, members: [entry] });
+    }
+  }
+
+  return groups.map((g) => ({
+    primary: g.primary.listing,
+    point: g.primary.p,
+    members: g.members.map((m) => m.listing),
+    size: g.members.length
+  }));
+}

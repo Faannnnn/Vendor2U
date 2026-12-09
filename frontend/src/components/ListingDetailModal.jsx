@@ -199,7 +199,7 @@ export default function ListingDetailModal({
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 overflow-y-auto">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden">
           {/* Header Image */}
           <div className="relative h-36 w-full bg-slate-100 sm:h-40">
             <img src={listing.imageUrl} alt={listing.title} className="h-full w-full object-cover" />
@@ -214,7 +214,7 @@ export default function ListingDetailModal({
               <X className="h-4 w-4" />
             </button>
 
-            <div className="absolute bottom-2.5 left-3.5 right-3.5 flex items-end justify-between gap-2 text-white">
+            <div className="absolute bottom-2.5 left-4 right-4 flex items-end justify-between gap-2 text-white">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="rounded-full bg-white/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide">
@@ -234,7 +234,7 @@ export default function ListingDetailModal({
             </div>
           </div>
 
-          <div className="space-y-3.5 p-4">
+          <div className="space-y-3.5 px-4 pb-[calc(1rem+env(safe-area-inset-bottom,0px))] pt-4">
             {/* Stock & Freshness Banner */}
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/80 p-2.5">
               <div className="flex items-center gap-2">

@@ -295,23 +295,102 @@ if (!process.env.VERCEL) {
   setInterval(runExpiryWorker, 15000);
 }
 
-// Compute enriched listing payload using shared deriveStallStatus (CON-TECH-08)
-function enrichListing(l, buyerLat = null, buyerLng = null, userId = null) {
+const UMS_BOUNDS = {
+  minLat: 6.02,
+  maxLat: 6.06,
+  minLng: 116.1,
+  maxLng: 116.14
+};
+
+function validateCoordinates(lat, lng) {
+  const parsedLat = Number(lat);
+  const parsedLng = Number(lng);
+  if (!Number.isFinite(parsedLat) || !Number.isFinite(parsedLng)) {
+    return { error: 'Pin coordinates are invalid.' };
+  }
+  if (
+    parsedLat < UMS_BOUNDS.minLat ||
+    parsedLat > UMS_BOUNDS.maxLat ||
+    parsedLng < UMS_BOUNDS.minLng ||
+    parsedLng > UMS_BOUNDS.maxLng
+  ) {
+    return { error: 'Pin must be inside the UMS campus area.' };
+  }
+  return { lat: parsedLat, lng: parsedLng };
+}
+
+function isValidImageUrl(url) {
+  if (!url) return true;
+  return /^https?:\/\//i.test(url) || url.startsWith('/');
+}
+
+function defaultImageForMode(mode) {
+  return mode === 'live'
+    ? 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=600&q=80'
+    : 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=600&q=80';
+}
+
+// Single canonical listing normaliser (CON-19, FR-SYNC-01, FR-SYNC-02, Appendix B.1.7)
+function normalizeListing(l, buyerLat = null, buyerLng = null, userId = null) {
   const now = Date.now();
-  const derived = deriveStallStatus(l);
+  const mode = l.mode === 'passive' ? 'passive' : 'live';
+  const { photoUrl: legacyPhotoUrl, isPeakBoost: _dropPeakBoost, ...base } = l;
+
+  const normalizedBase = {
+    ...base,
+    mode,
+    category: l.category || (mode === 'live' ? 'Food Stall' : 'Second-hand'),
+    title: (l.title || '').trim(),
+    description: l.description ?? '',
+    lat: Number.isFinite(Number(l.lat)) ? Number(l.lat) : 6.0367,
+    lng: Number.isFinite(Number(l.lng)) ? Number(l.lng) : 116.1186,
+    landmarkId: l.landmarkId ?? null,
+    locationName: l.locationName || 'UMS Campus',
+    locationNotes: l.locationNotes ?? '',
+    operatingHours: l.operatingHours ?? '',
+    durationMinutes: l.durationMinutes ?? null,
+    expiresAt: l.expiresAt ?? null,
+    status: l.status || 'Active',
+    createdAt: l.createdAt || new Date(now).toISOString(),
+    lastUpdatedAt: l.lastUpdatedAt || l.createdAt || new Date(now).toISOString(),
+    boostedUntil: l.boostedUntil ?? null,
+    boostTier: l.boostTier ?? null,
+    imageUrl: (l.imageUrl || legacyPhotoUrl || '').trim() || defaultImageForMode(mode),
+    followers: Array.isArray(l.followers) ? l.followers : [],
+    items: getEffectiveItems(l),
+    moderation: {
+      state: 'Active',
+      reason: null,
+      suspendedUntil: null,
+      flagged: false,
+      flagClearedAt: null,
+      updatedAt: l.lastUpdatedAt || l.createdAt || new Date(now).toISOString(),
+      updatedBy: null,
+      ...(l.moderation || {})
+    }
+  };
+
+  const derived = deriveStallStatus(normalizedBase);
   const distanceMeters =
-    buyerLat !== null && buyerLng !== null ? haversineMeters(buyerLat, buyerLng, l.lat, l.lng) : null;
-  const isBoosted = Boolean(l.boostedUntil && new Date(l.boostedUntil).getTime() > now);
-  const msSinceUpdate = now - new Date(l.lastUpdatedAt).getTime();
+    buyerLat !== null && buyerLng !== null
+      ? haversineMeters(buyerLat, buyerLng, normalizedBase.lat, normalizedBase.lng)
+      : null;
+  const isBoosted = Boolean(
+    normalizedBase.boostedUntil && new Date(normalizedBase.boostedUntil).getTime() > now
+  );
+  const msSinceUpdate = now - new Date(normalizedBase.lastUpdatedAt).getTime();
   const clearedRecently =
-    l.moderation?.flagClearedAt && now - new Date(l.moderation.flagClearedAt).getTime() < 45 * 60 * 1000;
+    normalizedBase.moderation?.flagClearedAt &&
+    now - new Date(normalizedBase.moderation.flagClearedAt).getTime() < 45 * 60 * 1000;
   const isStale =
-    l.mode === 'live' && l.status === 'Active' && msSinceUpdate > 45 * 60 * 1000 && !clearedRecently;
-  const isFollowed = userId ? (l.followers || []).includes(userId) : false;
+    normalizedBase.mode === 'live' &&
+    normalizedBase.status === 'Active' &&
+    msSinceUpdate > 45 * 60 * 1000 &&
+    !clearedRecently;
+  const isFollowed = userId ? normalizedBase.followers.includes(userId) : false;
 
   return {
-    ...l,
-    items: getEffectiveItems(l),
+    ...normalizedBase,
     stockStatus: derived.stockStatus,
     price: derived.price,
     priceLabel: derived.priceLabel,
@@ -320,6 +399,11 @@ function enrichListing(l, buyerLat = null, buyerLng = null, userId = null) {
     isStale,
     isFollowed
   };
+}
+
+// Alias kept for existing call sites (routes through normalizeListing)
+function enrichListing(l, buyerLat = null, buyerLng = null, userId = null) {
+  return normalizeListing(l, buyerLat, buyerLng, userId);
 }
 
 function isDiscoverable(l) {
@@ -504,6 +588,30 @@ app.get('/api/listings', optionalAuth, (req, res) => {
   res.json({ listings: results });
 });
 
+// Read single listing in canonical shape (SWI-24, NFR-SEC-11)
+app.get('/api/listings/:id', optionalAuth, (req, res) => {
+  runExpiryWorker();
+  const listing = db.listings.find((l) => l.id === req.params.id);
+  if (!listing) {
+    return res.status(404).json({ error: 'Listing not found.' });
+  }
+  const canViewNonDiscoverable =
+    req.user && (listing.sellerId === req.user.id || isModerator(req.user));
+  if (!isDiscoverable(listing) && !canViewNonDiscoverable) {
+    return res.status(404).json({ error: 'Listing not found.' });
+  }
+  const buyerLat = req.query.lat ? parseFloat(req.query.lat) : null;
+  const buyerLng = req.query.lng ? parseFloat(req.query.lng) : null;
+  res.json({
+    listing: normalizeListing(
+      listing,
+      Number.isFinite(buyerLat) ? buyerLat : null,
+      Number.isFinite(buyerLng) ? buyerLng : null,
+      req.user?.id || null
+    )
+  });
+});
+
 function validateItemInput({ name, price, stock }) {
   const trimmedName = (name || '').trim();
   if (trimmedName.length < 2 || trimmedName.length > 60) {
@@ -546,7 +654,9 @@ app.post('/api/listings', authMiddleware, (req, res) => {
   const {
     mode,
     category,
-    title,
+    title: rawTitle,
+    stallTitle,
+    name: rawListingName,
     description,
     price,
     stockStatus,
@@ -555,25 +665,59 @@ app.post('/api/listings', authMiddleware, (req, res) => {
     lat,
     lng,
     operatingHours,
-    locationNotes,
+    locationNotes: rawLocationNotes,
+    note,
+    notes,
     durationMinutes,
-    imageUrl,
+    imageUrl: rawImageUrl,
+    photoUrl,
     items
   } = req.body;
+
+  const title = rawTitle ?? stallTitle ?? rawListingName;
+  const locationNotes = rawLocationNotes ?? note ?? notes;
+  const resolvedImageUrl = (rawImageUrl ?? photoUrl ?? '').trim();
 
   if (!title || !mode || !['live', 'passive'].includes(mode)) {
     return res.status(400).json({ error: 'Title and valid mode (live or passive) are required.' });
   }
 
-  // Build items array (FR-ITEM-01)
+  if (!isValidImageUrl(resolvedImageUrl)) {
+    return res.status(400).json({ error: 'Photo reference is invalid.' });
+  }
+
+  // Validate coordinates when provided (3.1.3, FR-PUB-05)
+  const landmark = UMS_LANDMARKS.find((lm) => lm.id === landmarkId);
+  let finalLat = landmark ? landmark.lat : 6.0367;
+  let finalLng = landmark ? landmark.lng : 116.1186;
+  if (lat !== undefined || lng !== undefined) {
+    const coordCheck = validateCoordinates(lat, lng);
+    if (coordCheck.error) {
+      return res.status(400).json({ error: coordCheck.error });
+    }
+    finalLat = coordCheck.lat;
+    finalLng = coordCheck.lng;
+  }
+
+  // Build items array (FR-ITEM-01, FR-ITEM-11, FR-PUB-17, FR-PUB-18)
   let cleanItems = [];
   if (Array.isArray(items) && items.length > 0) {
-    if (items.length > 20) {
-      return res.status(400).json({ error: 'A stall can hold at most 20 items.' });
+    if (mode === 'passive' && items.length > 1) {
+      return res.status(400).json({ error: 'A passive listing carries a single item.' });
     }
-    for (const raw of items) {
-      const check = validateItemInput(raw);
-      if (check.error) return res.status(400).json({ error: check.error });
+    if (items.length > 20) {
+      return res.status(400).json({ error: 'A stall can hold at most 20 items (row index 20 exceeds limit).' });
+    }
+    for (let i = 0; i < items.length; i += 1) {
+      const raw = items[i];
+      const check = validateItemInput({
+        name: raw?.name,
+        price: raw?.price,
+        stock: raw?.stock ?? raw?.qty
+      });
+      if (check.error) {
+        return res.status(400).json({ error: `Item #${i + 1}: ${check.error}` });
+      }
       cleanItems.push({
         id: `itm-${crypto.randomUUID().slice(0, 8)}`,
         name: check.name,
@@ -603,10 +747,6 @@ app.post('/api/listings', authMiddleware, (req, res) => {
       ? new Date(now + duration * 60 * 1000).toISOString()
       : new Date(now + 14 * 24 * 60 * 60 * 1000).toISOString();
 
-  const landmark = UMS_LANDMARKS.find((lm) => lm.id === landmarkId);
-  const finalLat = lat !== undefined ? parseFloat(lat) : landmark ? landmark.lat : 6.0367;
-  const finalLng = lng !== undefined ? parseFloat(lng) : landmark ? landmark.lng : 116.1186;
-
   const newListing = {
     id: `lst-${crypto.randomUUID().slice(0, 8)}`,
     sellerId: req.user.id,
@@ -632,11 +772,7 @@ app.post('/api/listings', authMiddleware, (req, res) => {
     createdAt: new Date(now).toISOString(),
     boostedUntil: null,
     boostTier: null,
-    imageUrl:
-      imageUrl?.trim() ||
-      (mode === 'live'
-        ? 'https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=600&q=80'
-        : 'https://images.unsplash.com/photo-1523275335684-37898b6baf30?auto=format&fit=crop&w=600&q=80'),
+    imageUrl: resolvedImageUrl || defaultImageForMode(mode),
     followers: [],
     items: cleanItems,
     moderation: {
@@ -675,11 +811,18 @@ app.post('/api/listings/:id/items', authMiddleware, (req, res) => {
     return res.status(403).json({ error: 'Cannot manage items while stall is suspended.' });
   }
   listing.items = Array.isArray(listing.items) ? listing.items : [];
+  if (listing.mode === 'passive' && listing.items.length >= 1) {
+    return res.status(400).json({ error: 'A passive listing carries a single item.' });
+  }
   if (listing.items.length >= 20) {
     return res.status(400).json({ error: 'A stall can hold at most 20 items.' });
   }
 
-  const check = validateItemInput(req.body);
+  const check = validateItemInput({
+    name: req.body.name,
+    price: req.body.price,
+    stock: req.body.stock ?? req.body.qty
+  });
   if (check.error) return res.status(400).json({ error: check.error });
 
   const newItem = {
@@ -921,8 +1064,14 @@ app.patch('/api/listings/:id/location', authMiddleware, (req, res) => {
     return res.status(403).json({ error: 'Forbidden.' });
   }
   const { lat, lng, locationName, landmarkId } = req.body;
-  if (lat !== undefined) listing.lat = parseFloat(lat);
-  if (lng !== undefined) listing.lng = parseFloat(lng);
+  if (lat !== undefined || lng !== undefined) {
+    const coordCheck = validateCoordinates(lat ?? listing.lat, lng ?? listing.lng);
+    if (coordCheck.error) {
+      return res.status(400).json({ error: coordCheck.error });
+    }
+    listing.lat = coordCheck.lat;
+    listing.lng = coordCheck.lng;
+  }
   if (locationName) listing.locationName = locationName.trim();
   if (landmarkId !== undefined) listing.landmarkId = landmarkId;
   listing.lastUpdatedAt = new Date().toISOString();
@@ -935,23 +1084,53 @@ app.patch('/api/listings/:id/location', authMiddleware, (req, res) => {
     `Moved "${listing.title}" pin to ${listing.locationName}`
   );
   saveStore();
-  res.json({ listing: enrichListing(listing) });
+  res.json({ listing: normalizeListing(listing) });
 });
 
-// Edit passive/live listing (FR-PASS-02, FR-PASS-04)
+// Edit passive/live listing (SWI-22, FR-SYNC-03)
 app.put('/api/listings/:id', authMiddleware, (req, res) => {
   const listing = db.listings.find((l) => l.id === req.params.id);
   if (!listing) return res.status(404).json({ error: 'Listing not found.' });
   if (listing.sellerId !== req.user.id) {
     return res.status(403).json({ error: 'Forbidden.' });
   }
-  const fields = ['title', 'description', 'category', 'locationName', 'operatingHours', 'locationNotes', 'status', 'imageUrl'];
+  if (req.body.mode !== undefined && req.body.mode !== listing.mode) {
+    return res.status(400).json({ error: 'Stall mode cannot be changed after publishing.' });
+  }
+
+  const incomingImage = req.body.imageUrl ?? req.body.photoUrl;
+  if (incomingImage !== undefined) {
+    const trimmed = String(incomingImage).trim();
+    if (!isValidImageUrl(trimmed)) {
+      return res.status(400).json({ error: 'Photo reference is invalid.' });
+    }
+    listing.imageUrl = trimmed || defaultImageForMode(listing.mode);
+  }
+
+  if (req.body.lat !== undefined || req.body.lng !== undefined) {
+    const coordCheck = validateCoordinates(
+      req.body.lat !== undefined ? req.body.lat : listing.lat,
+      req.body.lng !== undefined ? req.body.lng : listing.lng
+    );
+    if (coordCheck.error) {
+      return res.status(400).json({ error: coordCheck.error });
+    }
+    listing.lat = coordCheck.lat;
+    listing.lng = coordCheck.lng;
+  }
+
+  const incomingNotes = req.body.locationNotes ?? req.body.note ?? req.body.notes;
+  if (incomingNotes !== undefined) {
+    listing.locationNotes = String(incomingNotes).trim();
+  }
+
+  const fields = ['title', 'description', 'category', 'locationName', 'landmarkId', 'operatingHours', 'status'];
   for (const f of fields) {
-    if (req.body[f] !== undefined) listing[f] = req.body[f];
+    if (req.body[f] !== undefined) {
+      listing[f] = typeof req.body[f] === 'string' ? req.body[f].trim() : req.body[f];
+    }
   }
-  if (req.body.price !== undefined) {
-    listing.price = parseFloat(req.body.price) || 0;
-  }
+
   listing.lastUpdatedAt = new Date().toISOString();
   recordActivity(
     req.user,
@@ -962,7 +1141,7 @@ app.put('/api/listings/:id', authMiddleware, (req, res) => {
     `Edited listing "${listing.title}"`
   );
   saveStore();
-  res.json({ listing: enrichListing(listing) });
+  res.json({ listing: normalizeListing(listing) });
 });
 
 app.delete('/api/listings/:id', authMiddleware, (req, res) => {

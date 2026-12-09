@@ -146,6 +146,43 @@ export default function App() {
     fetchUserActivity();
   }, [fetchListings, fetchUserActivity]);
 
+  const handleListingMutated = useCallback(
+    (mutatedListing, deletedId = null) => {
+      if (deletedId) {
+        setListings((prev) => prev.filter((x) => x.id !== deletedId));
+        setSellerListings((prev) => prev.filter((x) => x.id !== deletedId));
+        setSelectedListingId((prevId) => {
+          if (prevId === deletedId) {
+            showToast('This stall is no longer available.', 'error');
+            return null;
+          }
+          return prevId;
+        });
+      } else if (mutatedListing) {
+        const isDiscoverable =
+          mutatedListing.status === 'Active' &&
+          !['Hidden', 'Removed', 'Muted', 'Suspended'].includes(mutatedListing.moderation?.state || 'Active');
+
+        setSellerListings((prev) => {
+          const exists = prev.some((x) => x.id === mutatedListing.id);
+          if (exists) return prev.map((x) => (x.id === mutatedListing.id ? mutatedListing : x));
+          return [mutatedListing, ...prev];
+        });
+
+        setListings((prev) => {
+          const exists = prev.some((x) => x.id === mutatedListing.id);
+          if (!isDiscoverable) {
+            return prev.filter((x) => x.id !== mutatedListing.id);
+          }
+          if (exists) return prev.map((x) => (x.id === mutatedListing.id ? mutatedListing : x));
+          return [mutatedListing, ...prev];
+        });
+      }
+      refreshAll();
+    },
+    [refreshAll, showToast]
+  );
+
   useEffect(() => {
     refreshAll();
   }, [refreshAll]);
@@ -158,13 +195,13 @@ export default function App() {
 
   const handleSelectListing = useCallback((listing) => {
     if (!listing) return;
-    setSelectedListingId(listing.id);
     if (mapSectionRef.current) {
       const rect = mapSectionRef.current.getBoundingClientRect();
       if (rect.top < 0 || rect.bottom > window.innerHeight) {
-        mapSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        mapSectionRef.current.scrollIntoView({ behavior: 'auto', block: 'nearest' });
       }
     }
+    setSelectedListingId(listing.id);
   }, []);
 
   const handleOpenChat = async (listing, itemContext = []) => {
@@ -230,10 +267,10 @@ export default function App() {
   const isMod = user?.role === 'mod';
 
   return (
-    <div className="min-h-screen bg-canvas text-ink flex flex-col">
+    <div className="min-h-screen w-full overflow-x-hidden bg-canvas text-ink flex flex-col">
       {/* Top Navbar */}
       <header className="sticky top-0 z-[500] border-b border-slate-200/80 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-2.5">
+        <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-3 px-4 py-2.5">
           {/* Brand */}
           <div className="flex items-center gap-2.5">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-lagoon-600 font-extrabold text-white shadow-sm">
@@ -367,8 +404,8 @@ export default function App() {
         {activeTab === 'discover' && (
           <div className="space-y-4">
             {/* Search & Filter Toolbar */}
-            <div className="flex flex-col gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3 shadow-sm lg:flex-row lg:items-center">
-              <div className="relative flex-1">
+            <div className="flex w-full flex-col gap-2.5 rounded-2xl border border-slate-200/80 bg-white p-3 shadow-sm lg:flex-row lg:items-center">
+              <div className="relative min-w-0 flex-1">
                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
                 <input
                   type="text"
@@ -379,7 +416,7 @@ export default function App() {
                 />
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex w-full flex-wrap items-center gap-1.5 lg:w-auto">
                 {[
                   { id: 'all', label: t.allModes, icon: null },
                   { id: 'live', label: t.liveMarket, icon: Radio },
@@ -391,24 +428,24 @@ export default function App() {
                       key={m.id}
                       type="button"
                       onClick={() => setModeFilter(m.id)}
-                      className={`inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                      className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-bold transition lg:flex-initial lg:justify-start lg:px-3 ${
                         modeFilter === m.id
                           ? 'bg-ink text-white shadow-sm'
                           : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
                       }`}
                     >
-                      {Icon && <Icon className="h-3.5 w-3.5" />}
-                      {m.label}
+                      {Icon && <Icon className="h-3.5 w-3.5 shrink-0" />}
+                      <span className="truncate">{m.label}</span>
                     </button>
                   );
                 })}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex w-full flex-wrap items-center gap-2 lg:w-auto">
                 <select
                   value={categoryFilter}
                   onChange={(e) => setCategoryFilter(e.target.value)}
-                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+                  className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 lg:flex-initial"
                 >
                   {CATEGORIES.map((c) => (
                     <option key={c} value={c}>
@@ -417,15 +454,15 @@ export default function App() {
                   ))}
                 </select>
 
-                <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs">
-                  <MapPin className="h-3.5 w-3.5 text-lagoon-600" />
+                <div className="flex min-w-0 flex-1 items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs lg:flex-initial">
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-lagoon-600" />
                   <select
                     value={buyerLocation.label}
                     onChange={(e) => {
                       const lm = landmarks.find((x) => x.short === e.target.value);
                       if (lm) setBuyerLocation({ lat: lm.lat, lng: lm.lng, label: lm.short });
                     }}
-                    className="bg-transparent font-semibold text-ink focus:outline-none"
+                    className="min-w-0 flex-1 truncate bg-transparent font-semibold text-ink focus:outline-none"
                   >
                     {landmarks.map((lm) => (
                       <option key={lm.id} value={lm.short}>
@@ -438,7 +475,7 @@ export default function App() {
                 <select
                   value={radiusMeters}
                   onChange={(e) => setRadiusMeters(Number(e.target.value))}
-                  className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-700"
+                  className="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs font-semibold text-slate-700 lg:flex-initial"
                 >
                   <option value={0}>{t.radiusAll}</option>
                   <option value={300}>≤ 300m</option>
@@ -452,7 +489,7 @@ export default function App() {
             <div className="grid gap-4 lg:grid-cols-12">
               <div
                 ref={mapSectionRef}
-                className="h-[340px] lg:sticky lg:top-20 lg:col-span-7 lg:h-[calc(100vh-11rem)]"
+                className="h-[340px] min-w-0 lg:sticky lg:top-20 lg:col-span-7 lg:h-[calc(100vh-11rem)]"
               >
                 <CampusMap
                   listings={listings}
@@ -467,7 +504,7 @@ export default function App() {
                 />
               </div>
 
-              <div className="space-y-3 lg:col-span-5">
+              <div className="min-w-0 space-y-3 lg:col-span-5">
                 <div className="flex items-center justify-between px-1">
                   <span className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
                     {listings.length} Active Campus Listings
@@ -514,9 +551,10 @@ export default function App() {
           <SellerDashboard
             user={user}
             landmarks={landmarks}
-            listings={sellerListings.length > 0 ? sellerListings : listings}
+            listings={sellerListings}
             reservations={reservations}
             onRefresh={refreshAll}
+            onListingMutated={handleListingMutated}
             onUserUpdate={setUser}
             onToast={showToast}
             t={t}
@@ -553,7 +591,7 @@ export default function App() {
       </main>
 
       {/* Mobile Bottom Tab Bar */}
-      <nav className="fixed bottom-0 left-0 right-0 z-[500] flex items-center justify-around border-t border-slate-200 bg-white/95 py-2 backdrop-blur md:hidden">
+      <nav className="fixed bottom-0 left-0 right-0 z-[500] flex items-center justify-around border-t border-slate-200 bg-white/95 pb-[calc(0.5rem+env(safe-area-inset-bottom,0px))] pt-2 backdrop-blur md:hidden">
         {[
           { id: 'discover', label: t.discover, icon: Compass },
           { id: 'seller', label: t.sellerStudio, icon: Store },

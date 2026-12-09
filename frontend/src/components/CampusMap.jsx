@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import { LocateFixed, Compass } from 'lucide-react';
 import PinOverflowMenu from './PinOverflowMenu';
+import { PIN_PROXIMITY_PX, buildPinStackGroups } from '../../../shared/stallUtils';
 
-export const PIN_PROXIMITY_PX = 5;
+export { PIN_PROXIMITY_PX };
 
 export default function CampusMap({
   listings,
@@ -16,14 +17,16 @@ export default function CampusMap({
   gpsStatus,
   stallsHereLabel
 }) {
+  const mapWrapperRef = useRef(null);
   const mapContainerRef = useRef(null);
   const mapRef = useRef(null);
   const layerGroupRef = useRef(null);
   const buyerLayerRef = useRef(null);
   const listingsRef = useRef(listings);
   listingsRef.current = listings;
+  const renderPinsRef = useRef(() => {});
 
-  const [overlapState, setOverlapState] = useState(null); // { overlaps, anchorPoint, containerSize }
+  const [overlapState, setOverlapState] = useState(null); // { overlaps, anchorPoint, mapRect }
 
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
@@ -45,39 +48,78 @@ export default function CampusMap({
     buyerLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
-    // Close selector on pan/zoom and clear selection on outside map tap (FR-PIN-06, FR-MAP-07)
+    // Close selector on pan/zoom and recompute stacks on zoomend (FR-PIN-06, FR-PIN-16)
     map.on('moveend zoomend', () => setOverlapState(null));
+    map.on('zoomend', () => renderPinsRef.current());
     map.on('click', () => {
       setOverlapState(null);
       if (onClearSelection) onClearSelection();
     });
 
+    // Keep Leaflet container size accurate across layout/breakpoint changes (FR-MAP-10)
+    const handleResize = () => {
+      map.invalidateSize({ animate: false });
+    };
+    window.addEventListener('resize', handleResize);
+    window.addEventListener('orientationchange', handleResize);
+
+    let observer = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => {
+        map.invalidateSize({ animate: false });
+      });
+      observer.observe(mapContainerRef.current);
+    }
+
     return () => {
+      window.removeEventListener('resize', handleResize);
+      window.removeEventListener('orientationchange', handleResize);
+      observer?.disconnect();
       map.remove();
       mapRef.current = null;
     };
   }, []);
 
-  // Focus & pan offset when selectedListingId changes (FR-MAP-02, FR-MAP-05)
+  // Single camera transaction with precomputed clearance offset (CR-08, FR-MAP-08..14)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !selectedListingId) return;
     const target = listingsRef.current.find((l) => l.id === selectedListingId);
-    if (!target || target.lat === undefined || target.lng === undefined) return;
+    if (!target || !Number.isFinite(Number(target.lat)) || !Number.isFinite(Number(target.lng))) return;
+
+    map.invalidateSize({ animate: false });
+    const size = map.getSize();
+    if (!size || size.x === 0 || size.y === 0) return;
 
     const targetZoom = Math.max(map.getZoom(), 17);
-    const applyOffset = () => {
-      const isDesktop = window.innerWidth >= 1024;
-      // Offset so pin is visible left of desktop 400px panel or above mobile 55vh sheet
-      const offset = isDesktop ? [200, 0] : [0, Math.round(window.innerHeight * 0.22)];
-      map.panBy(offset, { animate: true, duration: 0.25 });
-    };
+    const isDesktop = window.innerWidth >= 1024;
+    // Offset map center so pin sits clear of desktop 400px right panel or mobile 55vh bottom sheet
+    const offsetPx = isDesktop ? L.point(200, 0) : L.point(0, Math.round(size.y * 0.22));
 
-    map.once('moveend', applyOffset);
-    map.flyTo([target.lat, target.lng], targetZoom, { duration: 0.6 });
+    const pinPoint = map.project([target.lat, target.lng], targetZoom);
+    const targetLatLng = map.unproject(pinPoint.add(offsetPx), targetZoom);
+
+    // Skip animation if already settled within 2px at targetZoom
+    const currentPin = map.latLngToContainerPoint([target.lat, target.lng]);
+    const intendedPin = L.point(size.x / 2 - offsetPx.x, size.y / 2 - offsetPx.y);
+    if (map.getZoom() === targetZoom && currentPin.distanceTo(intendedPin) <= 2) {
+      return;
+    }
+
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const isTabHidden = typeof document !== 'undefined' && document.hidden;
+
+    if (reducedMotion || isTabHidden) {
+      map.setView(targetLatLng, targetZoom, { animate: false });
+    } else {
+      map.flyTo(targetLatLng, targetZoom, { duration: 0.55 });
+    }
   }, [selectedListingId]);
 
-  // Shrink / update open overlap selector if listings refresh
+  // Shrink / update open overlap selector if listings refresh (FR-PIN-16)
   useEffect(() => {
     if (!overlapState) return;
     const updated = overlapState.overlaps
@@ -129,15 +171,24 @@ export default function CampusMap({
     }
   }, [buyerLocation, radiusMeters]);
 
-  // Update listing pins
-  useEffect(() => {
+  // Render stacked primary pins (CR-07, FR-PIN-10..16, FR-MAP-11)
+  const renderPins = useCallback(() => {
     const group = layerGroupRef.current;
     const map = mapRef.current;
     if (!group || !map) return;
     group.clearLayers();
 
-    listings.forEach((listing) => {
-      const isSelected = listing.id === selectedListingId;
+    const stackGroups = buildPinStackGroups(
+      listingsRef.current,
+      (latLng) => map.latLngToContainerPoint(latLng),
+      PIN_PROXIMITY_PX
+    );
+
+    stackGroups.forEach((stack) => {
+      const listing = stack.primary;
+      const extraCount = stack.size - 1;
+      const isStack = extraCount > 0;
+      const isSelected = stack.members.some((m) => m.id === selectedListingId);
       const isLive = listing.mode === 'live';
 
       let bg = '#4F46E5';
@@ -150,7 +201,16 @@ export default function CampusMap({
       const ringColor = listing.isBoosted ? '#F59E0B' : bg;
       const scale = isSelected ? 'scale(1.22)' : 'scale(1)';
       const boostBadge = listing.isBoosted
-        ? `<div style="position:absolute;top:-7px;right:-7px;background:#F59E0B;color:#0F241E;font-size:9px;font-weight:800;padding:1px 4px;border-radius:9999px;border:1.5px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,0.25);">★</div>`
+        ? `<div style="position:absolute;top:-7px;right:${isStack ? '16px' : '-7px'};background:#F59E0B;color:#0F241E;font-size:9px;font-weight:800;padding:1px 4px;border-radius:9999px;border:1.5px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,0.25);z-index:2;">★</div>`
+        : '';
+
+      const stackBadge = isStack
+        ? `<span aria-label="${extraCount} more stalls at this location" style="display:inline-flex;align-items:center;justify-content:center;background:#0F241E;color:#ffffff;font-size:10px;font-weight:800;padding:1px 5px;border-radius:9999px;border:1.5px solid #ffffff;box-shadow:0 2px 4px rgba(0,0,0,0.25);margin-left:3px;line-height:1.2;">+${extraCount}</span>`
+        : '';
+
+      const layeredShadow = isStack
+        ? `<div style="position:absolute;inset:0;transform:translate(4px,4px);border-radius:9999px;background:rgba(15,36,30,0.18);border:1.5px solid rgba(255,255,255,0.65);"></div>
+           <div style="position:absolute;inset:0;transform:translate(2px,2px);border-radius:9999px;background:rgba(15,36,30,0.25);border:1.5px solid rgba(255,255,255,0.8);"></div>`
         : '';
 
       const pulseHtml =
@@ -164,59 +224,49 @@ export default function CampusMap({
           ? '2.5px solid #FBBF24'
           : '2.5px solid #ffffff';
 
+      const iconWidth = isStack ? 96 : 74;
+      const iconHeight = 28;
+
       const icon = L.divIcon({
         className: 'v2u-listing-pin',
         html: `
-          <div style="position:relative;transform:${scale};transition:transform 0.15s ease;cursor:pointer;">
-            ${pulseHtml}
-            <div style="position:relative;display:flex;align-items:center;gap:4px;background:${bg};color:#ffffff;padding:4px 8px;border-radius:9999px;border:${border};box-shadow:0 4px 12px rgba(15,36,30,0.25);font-size:11px;font-weight:700;white-space:nowrap;">
-              <span>${isLive ? '●' : '◆'}</span>
-              <span style="font-family:'JetBrains Mono',monospace;">RM ${Number(listing.price).toFixed(0)}</span>
+          <div style="position:relative;width:${iconWidth}px;height:${iconHeight}px;display:flex;align-items:center;justify-content:center;transform:${scale};transform-origin:center;transition:transform 0.15s ease;cursor:pointer;">
+            <div style="position:relative;display:inline-flex;align-items:center;">
+              ${pulseHtml}
+              ${layeredShadow}
+              <div style="position:relative;display:flex;align-items:center;gap:4px;background:${bg};color:#ffffff;padding:4px 8px;border-radius:9999px;border:${border};box-shadow:0 4px 12px rgba(15,36,30,0.25);font-size:11px;font-weight:700;white-space:nowrap;">
+                <span>${isLive ? '●' : '◆'}</span>
+                <span style="font-family:'JetBrains Mono',monospace;">RM ${Number(listing.price).toFixed(0)}</span>
+              </div>
+              ${stackBadge}
+              ${boostBadge}
             </div>
-            ${boostBadge}
           </div>
         `,
-        iconSize: [74, 28],
-        iconAnchor: [37, 14]
+        iconSize: [iconWidth, iconHeight],
+        iconAnchor: [iconWidth / 2, iconHeight / 2]
       });
 
       const marker = L.marker([listing.lat, listing.lng], {
         icon,
-        zIndexOffset: isSelected ? 450 : listing.isBoosted ? 400 : 100
+        zIndexOffset: isSelected ? 450 : listing.isBoosted ? 400 : isStack ? 200 : 100
       });
 
       marker.on('click', (ev) => {
         L.DomEvent.stopPropagation(ev);
-        const start = performance.now();
         const pP = map.latLngToContainerPoint([listing.lat, listing.lng]);
-        const currentListings = listingsRef.current;
-
-        const overlaps = currentListings.filter((other) => {
-          const pL = map.latLngToContainerPoint([other.lat, other.lng]);
-          const dist = Math.hypot(pL.x - pP.x, pL.y - pP.y);
-          return dist <= PIN_PROXIMITY_PX;
-        });
-
-        // Sort boosted first, then distance, then most recent update (FR-PIN-04)
-        overlaps.sort((a, b) => {
-          if (a.isBoosted !== b.isBoosted) return a.isBoosted ? -1 : 1;
-          if (a.distanceMeters !== null && b.distanceMeters !== null && a.distanceMeters !== b.distanceMeters) {
-            return a.distanceMeters - b.distanceMeters;
-          }
-          return new Date(b.lastUpdatedAt).getTime() - new Date(a.lastUpdatedAt).getTime();
-        });
-
-        const elapsed = performance.now() - start;
-        if (elapsed > 50) {
-          console.warn(`Pin proximity check took ${elapsed.toFixed(1)}ms`);
-        }
-
-        if (overlaps.length >= 2) {
-          const size = map.getSize();
+        const currentGroups = buildPinStackGroups(
+          listingsRef.current,
+          (latLng) => map.latLngToContainerPoint(latLng),
+          PIN_PROXIMITY_PX
+        );
+        const matched = currentGroups.find((g) => g.members.some((m) => m.id === listing.id));
+        if (matched && matched.size >= 2) {
+          const rect = mapWrapperRef.current?.getBoundingClientRect() || null;
           setOverlapState({
-            overlaps,
+            overlaps: matched.members,
             anchorPoint: pP,
-            containerSize: { width: size.x, height: size.y }
+            mapRect: rect
           });
         } else {
           setOverlapState(null);
@@ -224,15 +274,32 @@ export default function CampusMap({
         }
       });
 
+      const tooltipExtra = isStack ? ` (+${extraCount} more)` : '';
       marker.bindTooltip(
-        `<div style="font-weight:700;font-size:12px;">${listing.title}</div>
+        `<div style="font-weight:700;font-size:12px;">${listing.title}${tooltipExtra}</div>
          <div style="font-size:11px;color:#475569;">${listing.locationName} · <b>${listing.stockStatus}</b></div>`,
         { direction: 'top', offset: [0, -12] }
       );
 
       marker.addTo(group);
     });
-  }, [listings, selectedListingId, onSelectListing]);
+  }, [selectedListingId, onSelectListing]);
+
+  renderPinsRef.current = renderPins;
+
+  useEffect(() => {
+    renderPins();
+  }, [listings, renderPins]);
+
+  const handleDraggingLockChange = useCallback((locked) => {
+    const map = mapRef.current;
+    if (!map || !map.dragging) return;
+    if (locked) {
+      map.dragging.disable();
+    } else {
+      map.dragging.enable();
+    }
+  }, []);
 
   const handleRecenter = () => {
     if (mapRef.current) {
@@ -241,7 +308,10 @@ export default function CampusMap({
   };
 
   return (
-    <div className="relative h-full w-full overflow-hidden rounded-2xl border border-slate-200/80 bg-[#E6EFEA] shadow-sm">
+    <div
+      ref={mapWrapperRef}
+      className="relative h-full w-full overflow-hidden rounded-2xl border border-slate-200/80 bg-[#E6EFEA] shadow-sm"
+    >
       <div ref={mapContainerRef} className="h-full w-full" />
 
       {/* Top-left Campus Pill */}
@@ -275,13 +345,14 @@ export default function CampusMap({
         </button>
       </div>
 
-      {/* Overlapping Pin Proximity Selector (FR-PIN-02..08) */}
+      {/* Portalled Stack Selector (CR-10, FR-PIN-17..21) */}
       {overlapState && (
         <PinOverflowMenu
           overlaps={overlapState.overlaps}
           anchorPoint={overlapState.anchorPoint}
-          containerSize={overlapState.containerSize}
+          mapRect={overlapState.mapRect}
           stallsHereLabel={stallsHereLabel || 'stalls at this location'}
+          onDraggingLockChange={handleDraggingLockChange}
           onSelect={(stall) => {
             setOverlapState(null);
             onSelectListing(stall);

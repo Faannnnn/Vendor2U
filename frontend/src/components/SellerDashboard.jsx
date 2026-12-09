@@ -12,11 +12,16 @@ import {
   Minus,
   AlertTriangle,
   EyeOff,
-  VolumeX
+  VolumeX,
+  Camera,
+  Wand2,
+  Eye
 } from 'lucide-react';
 import { api } from '../api';
 import { formatCountdown, formatRelativeTime } from '../i18n';
-import { getEffectiveItems } from '../../../shared/stallUtils';
+import { deriveStallStatus, getEffectiveItems } from '../../../shared/stallUtils';
+import PinDropMap, { isInsideUmsBounds } from './PinDropMap';
+import { SAMPLE_PHOTOS } from '../data/samplePhotos';
 
 const CATEGORIES = ['Food Stall', 'Pop-up Booth', 'Store', 'Individual Seller', 'Second-hand', 'Handmade'];
 
@@ -26,6 +31,7 @@ export default function SellerDashboard({
   listings,
   reservations,
   onRefresh,
+  onListingMutated,
   onUserUpdate,
   onToast,
   t
@@ -35,15 +41,21 @@ export default function SellerDashboard({
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState('Food Stall');
-  const [price, setPrice] = useState('5.00');
   const [landmarkId, setLandmarkId] = useState('anjung');
-  const [locationName, setLocationName] = useState('');
+  const [lat, setLat] = useState(6.0372);
+  const [lng, setLng] = useState(116.1173);
+  const [locationName, setLocationName] = useState('Near Anjung Siswa');
   const [locationNotes, setLocationNotes] = useState('');
   const [operatingHours, setOperatingHours] = useState('12:00 PM – 3:30 PM');
   const [durationMinutes, setDurationMinutes] = useState(180);
-  const [stockStatus, setStockStatus] = useState('Available');
+  const [imageUrl, setImageUrl] = useState('');
+  const [photoIndex, setPhotoIndex] = useState(-1);
+  const [photoError, setPhotoError] = useState(false);
+  const [draftItems, setDraftItems] = useState([{ name: '', price: '5.00', stock: '10' }]);
+  const [lastRowHint, setLastRowHint] = useState('');
   const [busy, setBusy] = useState(false);
 
+  const [expandedLegacyPassiveIds, setExpandedLegacyPassiveIds] = useState({});
   const [boostTarget, setBoostTarget] = useState(null);
   const [moveTarget, setMoveTarget] = useState(null);
   const [moveLandmarkId, setMoveLandmarkId] = useState('fki');
@@ -54,6 +66,14 @@ export default function SellerDashboard({
   const [newItemPrice, setNewItemPrice] = useState('5.00');
   const [newItemStock, setNewItemStock] = useState(10);
   const [editingItem, setEditingItem] = useState(null); // { listingId, itemId, name, price }
+
+  const notifyMutated = (listing, deletedId = null) => {
+    if (onListingMutated) {
+      onListingMutated(listing, deletedId);
+    } else {
+      onRefresh();
+    }
+  };
 
   if (!user) {
     return (
@@ -92,67 +112,172 @@ export default function SellerDashboard({
   const myReservations = reservations.filter((r) => r.sellerId === user.id);
 
   const openCreate = (mode) => {
+    const defaultLm = landmarks.find((lm) => lm.id === (mode === 'live' ? 'anjung' : 'fki')) || landmarks[0];
     setShowForm(mode);
     setEditingId(null);
     setTitle('');
     setDescription('');
     setCategory(mode === 'live' ? 'Food Stall' : 'Second-hand');
-    setPrice('5.00');
-    setLandmarkId('anjung');
-    setLocationName('');
+    setLandmarkId(defaultLm?.id || 'anjung');
+    setLat(defaultLm?.lat ?? 6.0372);
+    setLng(defaultLm?.lng ?? 116.1173);
+    setLocationName(defaultLm ? `${t?.nearPrefix || 'Near'} ${defaultLm.short}` : 'UMS Campus');
     setLocationNotes('');
     setOperatingHours(mode === 'live' ? '12:00 PM – 3:30 PM' : 'Weekdays 2:00 PM – 5:00 PM');
     setDurationMinutes(180);
-    setStockStatus('Available');
+    setImageUrl('');
+    setPhotoIndex(-1);
+    setPhotoError(false);
+    setLastRowHint('');
+    setDraftItems(
+      mode === 'live'
+        ? [{ name: '', price: '5.00', stock: '10' }]
+        : [{ name: '', price: '15.00', stock: '1' }]
+    );
   };
 
   const openEdit = (l) => {
     setShowForm('edit');
     setEditingId(l.id);
     setTitle(l.title);
-    setDescription(l.description);
+    setDescription(l.description || '');
     setCategory(l.category);
-    setPrice(String(l.price));
     setLandmarkId(l.landmarkId || 'anjung');
-    setLocationName(l.locationName);
+    setLat(Number.isFinite(Number(l.lat)) ? Number(l.lat) : 6.0372);
+    setLng(Number.isFinite(Number(l.lng)) ? Number(l.lng) : 116.1173);
+    setLocationName(l.locationName || '');
     setLocationNotes(l.locationNotes || '');
     setOperatingHours(l.operatingHours || '');
+    setImageUrl(l.imageUrl || '');
+    const matchIdx = SAMPLE_PHOTOS.findIndex((p) => p.url === l.imageUrl);
+    setPhotoIndex(matchIdx);
+    setPhotoError(false);
+    setLastRowHint('');
+  };
+
+  const handlePrefillDemo = () => {
+    const hasTyped = title.trim().length > 0 || draftItems.some((r) => r.name.trim().length > 0);
+    if (hasTyped && !window.confirm('Replace current form entries with demo data?')) {
+      return;
+    }
+    setLastRowHint('');
+    setPhotoError(false);
+    if (showForm === 'live') {
+      const sample = SAMPLE_PHOTOS.find((p) => p.id === 'food-01') || SAMPLE_PHOTOS[0];
+      setTitle('Pandan Kaya Waffle & Iced Milo Demo');
+      setCategory('Food Stall');
+      setDescription('Fresh waffles and iced Milo, ready for the lunch rush.');
+      setLat(6.03722);
+      setLng(116.11733);
+      setLandmarkId('anjung');
+      setLocationName(`${t?.nearPrefix || 'Near'} Anjung Siswa`);
+      setLocationNotes('Blue table beside the ATM, under the walkway');
+      setOperatingHours('11:30 AM – 2:30 PM');
+      setDurationMinutes(180);
+      setImageUrl(sample.url);
+      setPhotoIndex(SAMPLE_PHOTOS.indexOf(sample));
+      setDraftItems([
+        { name: 'Pandan Kaya Waffle', price: '5.50', stock: '12' },
+        { name: 'Iced Milo', price: '6.00', stock: '8' }
+      ]);
+    } else {
+      const sample = SAMPLE_PHOTOS.find((p) => p.id === 'secondhand-01') || SAMPLE_PHOTOS[4];
+      setTitle('Pre-loved Graphic Calculator (Demo)');
+      setCategory('Second-hand');
+      setDescription('Casio fx-570, lightly used, all keys working.');
+      setLat(6.0338);
+      setLng(116.1207);
+      setLandmarkId('fki');
+      setLocationName(`${t?.nearPrefix || 'Near'} FKI`);
+      setLocationNotes('Meet at the FKI lobby bench');
+      setOperatingHours('Weekdays 2:00 PM – 5:00 PM');
+      setImageUrl(sample.url);
+      setPhotoIndex(SAMPLE_PHOTOS.indexOf(sample));
+      setDraftItems([{ name: 'Casio fx-570 Calculator', price: '45.00', stock: '1' }]);
+    }
+  };
+
+  const handleCycleSamplePhoto = () => {
+    const nextIdx = (photoIndex + 1) % SAMPLE_PHOTOS.length;
+    setPhotoIndex(nextIdx);
+    setImageUrl(SAMPLE_PHOTOS[nextIdx].url);
+    setPhotoError(false);
+  };
+
+  const handleClearPhoto = () => {
+    setPhotoIndex(-1);
+    setImageUrl('');
+    setPhotoError(false);
+  };
+
+  const validateDraftItemRow = (row, fallbackTitle = '') => {
+    const name = (row.name || '').trim() || fallbackTitle.trim();
+    if (name.length < 2 || name.length > 60) {
+      return 'Item name must be 2–60 characters.';
+    }
+    const p = Number(row.price);
+    if (!Number.isFinite(p) || p <= 0) {
+      return 'Price must be greater than RM 0.';
+    }
+    const s = Number(row.stock);
+    if (!Number.isInteger(s) || s < 0 || s > 999) {
+      return 'Stock must be a whole number (0–999).';
+    }
+    return null;
   };
 
   const handleSubmitForm = async (e) => {
     e.preventDefault();
+    if (!isInsideUmsBounds(lat, lng)) {
+      onToast(t?.pinOutsideBounds || 'Pin must be inside the UMS campus area.', 'error');
+      return;
+    }
+
     setBusy(true);
     try {
       const lm = landmarks.find((x) => x.id === landmarkId);
       if (showForm === 'edit') {
-        await api.updateListing(editingId, {
+        const res = await api.updateListing(editingId, {
           title,
           description,
           category,
-          price: parseFloat(price),
+          lat,
+          lng,
+          landmarkId,
           locationName: locationName || lm?.name,
           locationNotes,
-          operatingHours
+          operatingHours,
+          imageUrl
         });
         onToast('Listing updated!');
+        setShowForm(null);
+        notifyMutated(res.listing);
       } else {
-        await api.createListing({
+        const itemsPayload = draftItems.map((row) => ({
+          name: (row.name || '').trim() || (showForm === 'passive' ? title.trim().slice(0, 60) : ''),
+          price: Math.round(Number(row.price) * 100) / 100,
+          stock: parseInt(row.stock, 10),
+          isAvailable: parseInt(row.stock, 10) > 0
+        }));
+        const res = await api.createListing({
           mode: showForm,
           title,
           description,
           category,
-          price: parseFloat(price),
+          lat,
+          lng,
           landmarkId,
           locationName: locationName || lm?.name,
           locationNotes,
           operatingHours,
           durationMinutes: showForm === 'live' ? Number(durationMinutes) : null,
-          stockStatus
+          imageUrl,
+          items: itemsPayload
         });
         onToast(showForm === 'live' ? 'Live pin published on UMS map!' : 'Passive listing published!');
+        setShowForm(null);
+        notifyMutated(res.listing);
       }
-      setShowForm(null);
-      onRefresh();
     } catch (err) {
       onToast(err.message, 'error');
     } finally {
@@ -163,7 +288,7 @@ export default function SellerDashboard({
   const handleAddItem = async (e, listingId) => {
     e.preventDefault();
     try {
-      await api.addItem(listingId, {
+      const res = await api.addItem(listingId, {
         name: newItemName,
         price: parseFloat(newItemPrice),
         stock: parseInt(newItemStock, 10)
@@ -173,7 +298,7 @@ export default function SellerDashboard({
       setNewItemName('');
       setNewItemPrice('5.00');
       setNewItemStock(10);
-      onRefresh();
+      notifyMutated(res.listing);
     } catch (err) {
       onToast(err.message, 'error');
     }
@@ -183,7 +308,7 @@ export default function SellerDashboard({
     try {
       const res = await api.adjustItemStock(listingId, itemId, delta);
       if (res.warning) onToast(res.warning, 'error');
-      onRefresh();
+      notifyMutated(res.listing);
     } catch (err) {
       onToast(err.message, 'error');
     }
@@ -191,8 +316,8 @@ export default function SellerDashboard({
 
   const handleToggleItemAvailability = async (listingId, item) => {
     try {
-      await api.updateItem(listingId, item.id, { isAvailable: !item.isAvailable });
-      onRefresh();
+      const res = await api.updateItem(listingId, item.id, { isAvailable: !item.isAvailable });
+      notifyMutated(res.listing);
     } catch (err) {
       onToast(err.message, 'error');
     }
@@ -201,9 +326,9 @@ export default function SellerDashboard({
   const handleDeleteItem = async (listingId, item) => {
     if (!window.confirm(`Remove "${item.name}" from this stall?`)) return;
     try {
-      await api.deleteItem(listingId, item.id);
+      const res = await api.deleteItem(listingId, item.id);
       onToast(`Removed "${item.name}"`);
-      onRefresh();
+      notifyMutated(res.listing);
     } catch (err) {
       onToast(err.message, 'error');
     }
@@ -213,13 +338,13 @@ export default function SellerDashboard({
     e.preventDefault();
     if (!editingItem) return;
     try {
-      await api.updateItem(editingItem.listingId, editingItem.itemId, {
+      const res = await api.updateItem(editingItem.listingId, editingItem.itemId, {
         name: editingItem.name,
         price: parseFloat(editingItem.price)
       });
       onToast('Item updated!');
       setEditingItem(null);
-      onRefresh();
+      notifyMutated(res.listing);
     } catch (err) {
       onToast(err.message, 'error');
     }
@@ -231,7 +356,7 @@ export default function SellerDashboard({
       const res = await api.boostListing(boostTarget.id, tier);
       onToast(res.message);
       setBoostTarget(null);
-      onRefresh();
+      notifyMutated(res.listing);
     } catch (err) {
       onToast(err.message, 'error');
     }
@@ -242,7 +367,7 @@ export default function SellerDashboard({
     const lm = landmarks.find((x) => x.id === moveLandmarkId);
     if (!lm) return;
     try {
-      await api.updateLocation(moveTarget.id, {
+      const res = await api.updateLocation(moveTarget.id, {
         landmarkId: lm.id,
         locationName: lm.name,
         lat: lm.lat,
@@ -250,7 +375,7 @@ export default function SellerDashboard({
       });
       onToast(`Pin moved to ${lm.short}!`);
       setMoveTarget(null);
-      onRefresh();
+      notifyMutated(res.listing);
     } catch (err) {
       onToast(err.message, 'error');
     }
@@ -290,93 +415,98 @@ export default function SellerDashboard({
         </div>
       </div>
 
-      {/* Create / Edit Listing Form */}
-      {showForm && (
-        <form onSubmit={handleSubmitForm} className="space-y-4 rounded-3xl border border-lagoon-200 bg-white p-5 shadow-md">
-          <div className="flex items-center justify-between">
-            <h3 className="text-sm font-extrabold text-ink">
-              {showForm === 'live'
-                ? 'Check In & Publish Live Map Pin'
-                : showForm === 'passive'
-                  ? 'Create Persistent Passive Listing'
-                  : 'Edit Listing'}
-            </h3>
-            <button type="button" onClick={() => setShowForm(null)} className="text-xs font-semibold text-slate-500">
-              Cancel
-            </button>
-          </div>
+      {/* Create / Edit Listing Form (CR-11) */}
+      {showForm && (() => {
+        const pinValid = isInsideUmsBounds(lat, lng);
+        const itemErrors =
+          showForm === 'edit'
+            ? []
+            : draftItems.map((row) =>
+                validateDraftItemRow(row, showForm === 'passive' ? title : '')
+              );
+        const hasItemErrors = itemErrors.some(Boolean);
+        const normalizedNames = draftItems
+          .map((r) => (r.name || '').trim().toLowerCase())
+          .filter(Boolean);
+        const hasDuplicateNames = new Set(normalizedNames).size !== normalizedNames.length;
+        const previewStatus = deriveStallStatus({
+          items: draftItems.map((r) => ({
+            price: Number(r.price) || 0,
+            stock: parseInt(r.stock, 10) || 0,
+            isAvailable: (parseInt(r.stock, 10) || 0) > 0
+          }))
+        });
+        const currentSample = photoIndex >= 0 ? SAMPLE_PHOTOS[photoIndex] : null;
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Stall / Listing Title</label>
-              <input
-                type="text"
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Pandan Kaya Waffle & Iced Milo"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-              />
+        return (
+          <form onSubmit={handleSubmitForm} className="space-y-4 rounded-3xl border border-lagoon-200 bg-white p-5 shadow-md">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-extrabold text-ink">
+                {showForm === 'live'
+                  ? 'Check In & Publish Live Map Pin'
+                  : showForm === 'passive'
+                    ? 'Create Persistent Passive Listing'
+                    : 'Edit Listing'}
+              </h3>
+              <div className="flex items-center gap-2">
+                {showForm !== 'edit' && (
+                  <button
+                    type="button"
+                    onClick={handlePrefillDemo}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs font-bold text-ink transition hover:bg-slate-100"
+                  >
+                    <Wand2 className="h-3.5 w-3.5 text-lagoon-600" />
+                    {t?.prefillDemo || 'Prefill Demo'}
+                  </button>
+                )}
+                <button type="button" onClick={() => setShowForm(null)} className="text-xs font-semibold text-slate-500 hover:text-ink">
+                  Cancel
+                </button>
+              </div>
             </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Category</label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-              >
-                {CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-slate-700">Stall / Listing Title</label>
+                <input
+                  type="text"
+                  required
+                  minLength={3}
+                  maxLength={80}
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g. Pandan Kaya Waffle & Iced Milo"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Starting Item Price (RM)</label>
-              <input
-                type="number"
-                step="0.50"
-                min="0.50"
-                required
-                value={price}
-                onChange={(e) => setPrice(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 font-mono text-xs"
-              />
-            </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">Category</label>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                >
+                  {CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">
-                {showForm === 'live' ? 'UMS Check-in Landmark' : 'UMS Meetup Point'}
-              </label>
-              <select
-                value={landmarkId}
-                onChange={(e) => setLandmarkId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-              >
-                {landmarks.map((lm) => (
-                  <option key={lm.id} value={lm.id}>
-                    {lm.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">Specific Spot / Notes</label>
+                <input
+                  type="text"
+                  value={locationNotes}
+                  onChange={(e) => setLocationNotes(e.target.value)}
+                  placeholder="e.g. Near FKI staircase, blue table"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
 
-            <div>
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Specific Spot / Notes</label>
-              <input
-                type="text"
-                value={locationNotes}
-                onChange={(e) => setLocationNotes(e.target.value)}
-                placeholder="e.g. Near FKI staircase, blue table"
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-              />
-            </div>
-
-            {showForm === 'live' && (
-              <>
+              {showForm === 'live' && (
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-slate-700">Operating Duration</label>
                   <select
@@ -391,43 +521,255 @@ export default function SellerDashboard({
                     <option value={360}>6 Hours</option>
                   </select>
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">Initial Stock Status</label>
-                  <select
-                    value={stockStatus}
-                    onChange={(e) => setStockStatus(e.target.value)}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-                  >
-                    <option value="Available">Available</option>
-                    <option value="Low Stock">Low Stock</option>
-                  </select>
+              )}
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">Operating Hours / Meetup Slot</label>
+                <input
+                  type="text"
+                  value={operatingHours}
+                  onChange={(e) => setOperatingHours(e.target.value)}
+                  placeholder="e.g. 12:00 PM – 3:30 PM"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
+
+              {/* Pin-Drop Mini-Map (FR-PUB-01..05) */}
+              <div className="sm:col-span-2 rounded-2xl border border-slate-200 bg-slate-50/60 p-3">
+                <PinDropMap
+                  lat={lat}
+                  lng={lng}
+                  landmarks={landmarks}
+                  mode={showForm === 'passive' ? 'passive' : 'live'}
+                  onChange={(coords) => {
+                    setLat(coords.lat);
+                    setLng(coords.lng);
+                    if (coords.landmarkId) setLandmarkId(coords.landmarkId);
+                    if (coords.locationName) setLocationName(coords.locationName);
+                  }}
+                  onToast={onToast}
+                  t={t}
+                />
+              </div>
+
+              {/* Sample Photo Picker (FR-PUB-06..08, CON-17) */}
+              <div className="sm:col-span-2 rounded-2xl border border-slate-200 bg-slate-50/60 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleCycleSamplePhoto}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-ink transition hover:bg-slate-50"
+                    >
+                      <Camera className="h-3.5 w-3.5 text-lagoon-600" />
+                      {t?.selectSamplePhoto || 'Select Sample Photo'}
+                    </button>
+                    {imageUrl && (
+                      <button
+                        type="button"
+                        onClick={handleClearPhoto}
+                        className="rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-200/60 hover:text-rose-600"
+                      >
+                        {t?.clearPhoto || 'Remove Photo'}
+                      </button>
+                    )}
+                  </div>
+                  {currentSample && (
+                    <span className="text-[11px] font-medium text-slate-500">{currentSample.label}</span>
+                  )}
                 </div>
-              </>
-            )}
 
-            <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-semibold text-slate-700">Description</label>
-              <textarea
-                rows={2}
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="Describe flavours, condition, or meetup instructions..."
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
-              />
+                {imageUrl && (
+                  <div className="mt-2.5 flex items-center gap-3">
+                    {!photoError ? (
+                      <img
+                        src={imageUrl}
+                        alt={currentSample?.label || 'Selected sample photo'}
+                        onError={() => setPhotoError(true)}
+                        className="h-16 w-24 rounded-xl border border-slate-200 object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-16 w-24 items-center justify-center rounded-xl border border-slate-200 bg-slate-200 text-[10px] font-semibold text-slate-500">
+                        Preview N/A
+                      </div>
+                    )}
+                    <span className="text-[11px] text-slate-500">
+                      Sample image attached. Publishing works even if preview is offline.
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Live Item Builder (FR-PUB-13..17) */}
+              {showForm === 'live' && (
+                <div className="sm:col-span-2 space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-extrabold text-ink">
+                        Stall Items ({draftItems.length}/20)
+                      </span>
+                      <span className="ml-2 font-mono text-xs font-bold text-lagoon-700">
+                        {t?.priceRangePreview || 'Computed price range'}: {previewStatus.priceLabel}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={draftItems.length >= 20}
+                      onClick={() => {
+                        setLastRowHint('');
+                        setDraftItems((prev) => [...prev, { name: '', price: '5.00', stock: '10' }]);
+                      }}
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-xl bg-lagoon-600 px-3 py-1 text-xs font-bold text-white hover:bg-lagoon-700 disabled:opacity-40"
+                    >
+                      {t?.addAnotherItem || '+ Add Another Item'}
+                    </button>
+                  </div>
+
+                  {hasDuplicateNames && (
+                    <div className="text-[11px] font-semibold text-amber-700">
+                      {t?.duplicateItemWarning || 'Two items share the same name.'}
+                    </div>
+                  )}
+
+                  {lastRowHint && (
+                    <div className="text-[11px] font-semibold text-rose-600">{lastRowHint}</div>
+                  )}
+
+                  <div className="space-y-2">
+                    {draftItems.map((row, idx) => (
+                      <div key={idx} className="space-y-1 rounded-xl border border-slate-200 bg-white p-2.5">
+                        <div className="grid grid-cols-12 gap-2">
+                          <input
+                            type="text"
+                            placeholder="Item name (2–60 chars)"
+                            value={row.name}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setDraftItems((prev) => prev.map((r, i) => (i === idx ? { ...r, name: val } : r)));
+                            }}
+                            className="col-span-12 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs sm:col-span-5"
+                          />
+                          <input
+                            type="number"
+                            step="0.50"
+                            min="0.10"
+                            placeholder="Price (RM)"
+                            value={row.price}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setDraftItems((prev) => prev.map((r, i) => (i === idx ? { ...r, price: val } : r)));
+                            }}
+                            className="col-span-5 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs sm:col-span-3"
+                          />
+                          <input
+                            type="number"
+                            min="0"
+                            max="999"
+                            placeholder="Stock"
+                            value={row.stock}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setDraftItems((prev) => prev.map((r, i) => (i === idx ? { ...r, stock: val } : r)));
+                            }}
+                            className="col-span-5 rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-xs sm:col-span-3"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (draftItems.length <= 1) {
+                                setLastRowHint(t?.lastRowGuard || 'At least one item is required.');
+                                return;
+                              }
+                              setLastRowHint('');
+                              setDraftItems((prev) => prev.filter((_, i) => i !== idx));
+                            }}
+                            aria-label={`Remove item ${idx + 1}`}
+                            className="col-span-2 flex items-center justify-center rounded-lg border border-slate-200 text-slate-400 hover:bg-rose-50 hover:text-rose-600 sm:col-span-1"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                        {itemErrors[idx] && (
+                          <div className="text-[11px] font-semibold text-rose-600">{itemErrors[idx]}</div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Passive Single-Item Inputs (FR-PUB-18, FR-ITEM-11, UI-27) */}
+              {showForm === 'passive' && (
+                <div className="sm:col-span-2 space-y-2 rounded-2xl border border-indigo-200/80 bg-indigo-50/40 p-3">
+                  <div className="text-xs font-extrabold text-ink">Single Item Details</div>
+                  <div className="grid grid-cols-12 gap-2">
+                    <input
+                      type="text"
+                      placeholder="Item name (defaults to listing title)"
+                      value={draftItems[0]?.name || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraftItems((prev) => [{ ...prev[0], name: val }]);
+                      }}
+                      className="col-span-12 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs sm:col-span-6"
+                    />
+                    <input
+                      type="number"
+                      step="0.50"
+                      min="0.10"
+                      required
+                      placeholder="Price (RM)"
+                      value={draftItems[0]?.price || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraftItems((prev) => [{ ...prev[0], price: val }]);
+                      }}
+                      className="col-span-6 rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs sm:col-span-3"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      max="999"
+                      required
+                      placeholder="Stock"
+                      value={draftItems[0]?.stock || ''}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setDraftItems((prev) => [{ ...prev[0], stock: val }]);
+                      }}
+                      className="col-span-6 rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-xs sm:col-span-3"
+                    />
+                  </div>
+                  {itemErrors[0] && (
+                    <div className="text-[11px] font-semibold text-rose-600">{itemErrors[0]}</div>
+                  )}
+                </div>
+              )}
+
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-slate-700">Description</label>
+                <textarea
+                  rows={2}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  placeholder="Describe flavours, condition, or meetup instructions..."
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
+                />
+              </div>
             </div>
-          </div>
 
-          <div className="flex justify-end gap-2">
-            <button
-              type="submit"
-              disabled={busy}
-              className="rounded-xl bg-lagoon-600 px-5 py-2 text-xs font-bold text-white hover:bg-lagoon-700"
-            >
-              {busy ? 'Publishing...' : showForm === 'edit' ? 'Save Changes' : 'Publish Listing'}
-            </button>
-          </div>
-        </form>
-      )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="submit"
+                disabled={busy || !pinValid || hasItemErrors}
+                className="rounded-xl bg-lagoon-600 px-5 py-2 text-xs font-bold text-white hover:bg-lagoon-700 disabled:opacity-50"
+              >
+                {busy ? 'Publishing...' : showForm === 'edit' ? 'Save Changes' : 'Publish Listing'}
+              </button>
+            </div>
+          </form>
+        );
+      })()}
 
       {/* My Active & Moderated Listings */}
       <section className="space-y-3">
@@ -444,7 +786,11 @@ export default function SellerDashboard({
             {myListings.map((l) => {
               const modState = l.moderation?.state || 'Active';
               const isSuspended = modState === 'Suspended';
+              const isVisibleToBuyers =
+                l.status === 'Active' && !['Hidden', 'Removed', 'Muted', 'Suspended'].includes(modState);
+              const hiddenReason = modState !== 'Active' ? modState : l.status !== 'Active' ? l.status : '';
               const items = getEffectiveItems(l);
+              const isPassiveSingleView = l.mode === 'passive' && !expandedLegacyPassiveIds[l.id];
 
               return (
                 <div key={l.id} className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -462,6 +808,15 @@ export default function SellerDashboard({
                           <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-700">
                             {l.stockStatus}
                           </span>
+                          {isVisibleToBuyers ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                              <Eye className="h-2.5 w-2.5" /> {t?.visibleToBuyers || 'Visible to buyers'}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                              <EyeOff className="h-2.5 w-2.5" /> {t?.notVisibleToBuyers || 'Not visible'} · {hiddenReason}
+                            </span>
+                          )}
                           {l.isBoosted && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold text-ink">
                               <Sparkles className="h-2.5 w-2.5" /> {l.boostTier}
@@ -498,7 +853,63 @@ export default function SellerDashboard({
                       </div>
                     )}
 
-                    {/* Item Editor (FR-ITEM-02..05, UI-11) */}
+                    {/* Mode-Aware Item Editor (FR-ITEM-12, UI-28) */}
+                    {isPassiveSingleView ? (
+                      <div className="mt-3 space-y-2 rounded-xl border border-slate-100 bg-slate-50/80 p-3">
+                        {items[0] && (
+                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs">
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate font-bold text-ink">{items[0].name}</div>
+                              <div className="font-mono text-[11px] text-slate-500">
+                                RM {Number(items[0].price).toFixed(2)} ·{' '}
+                                <span className={items[0].isAvailable && items[0].stock > 0 ? 'text-emerald-700' : 'text-rose-600'}>
+                                  {items[0].isAvailable && items[0].stock > 0 ? `${items[0].stock} in stock` : 'Unavailable'}
+                                </span>
+                              </div>
+                            </div>
+                            {!items[0].legacy && !isSuspended && (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustStock(l.id, items[0].id, -1)}
+                                  aria-label={`Decrease ${items[0].name} stock`}
+                                  className="flex h-6 w-6 items-center justify-center rounded border border-slate-200 bg-slate-50 hover:bg-slate-100"
+                                >
+                                  <Minus className="h-3 w-3" />
+                                </button>
+                                <span className="w-6 text-center font-mono text-xs font-bold">{items[0].stock}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleAdjustStock(l.id, items[0].id, 1)}
+                                  aria-label={`Increase ${items[0].name} stock`}
+                                  className="flex h-6 w-6 items-center justify-center rounded border border-slate-200 bg-slate-50 hover:bg-slate-100"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleToggleItemAvailability(l.id, items[0])}
+                                  className={`ml-1 rounded px-2 py-1 text-[10px] font-bold ${
+                                    items[0].isAvailable ? 'bg-emerald-50 text-emerald-700' : 'bg-rose-50 text-rose-700'
+                                  }`}
+                                >
+                                  {items[0].isAvailable ? 'On' : 'Off'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                        {items.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedLegacyPassiveIds((prev) => ({ ...prev, [l.id]: true }))}
+                            className="text-[11px] font-semibold text-lagoon-700 hover:underline"
+                          >
+                            {t?.manageItems || 'Manage items'} ({items.length})
+                          </button>
+                        )}
+                      </div>
+                    ) : (
                     <div className="mt-3 space-y-2 rounded-xl border border-slate-100 bg-slate-50/80 p-3">
                       <div className="flex items-center justify-between">
                         <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
@@ -641,6 +1052,7 @@ export default function SellerDashboard({
                         ))}
                       </div>
                     </div>
+                    )}
                   </div>
 
                   {/* Controls */}
@@ -687,7 +1099,7 @@ export default function SellerDashboard({
                         onClick={async () => {
                           await api.deleteListing(l.id);
                           onToast('Listing removed.');
-                          onRefresh();
+                          notifyMutated(null, l.id);
                         }}
                         className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
                         title="Delete listing"

@@ -47,6 +47,7 @@ export const api = {
     });
     return request(`/listings?${qs.toString()}`);
   },
+  getListing: (id) => request(`/listings/${id}`),
   createListing: (payload) => request('/listings', { method: 'POST', body: JSON.stringify(payload) }),
   updateListing: (id, payload) => request(`/listings/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteListing: (id) => request(`/listings/${id}`, { method: 'DELETE' }),
