@@ -651,8 +651,8 @@ export default function SellerDashboard({
                           />
                           <input
                             type="number"
-                            step="0.50"
-                            min="0.10"
+                            step="0.01"
+                            min="0.01"
                             placeholder="Price (RM)"
                             value={row.price}
                             onChange={(e) => {
@@ -715,8 +715,8 @@ export default function SellerDashboard({
                     />
                     <input
                       type="number"
-                      step="0.50"
-                      min="0.10"
+                      step="0.01"
+                      min="0.01"
                       required
                       placeholder="Price (RM)"
                       value={draftItems[0]?.price || ''}
@@ -945,8 +945,8 @@ export default function SellerDashboard({
                           />
                           <input
                             type="number"
-                            step="0.50"
-                            min="0.10"
+                            step="0.01"
+                            min="0.01"
                             required
                             placeholder="RM"
                             value={newItemPrice}
@@ -1204,8 +1204,8 @@ export default function SellerDashboard({
             />
             <input
               type="number"
-              step="0.50"
-              min="0.10"
+              step="0.01"
+              min="0.01"
               required
               value={editingItem.price}
               onChange={(e) => setEditingItem({ ...editingItem, price: e.target.value })}
