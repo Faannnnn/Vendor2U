@@ -58,6 +58,13 @@ export default function App() {
   });
   const [gpsStatus, setGpsStatus] = useState('idle');
 
+  // Debounce the search box so typing doesn't fire a request per keystroke
+  const [debouncedQ, setDebouncedQ] = useState('');
+  useEffect(() => {
+    const id = setTimeout(() => setDebouncedQ(searchQ), 300);
+    return () => clearTimeout(id);
+  }, [searchQ]);
+
   // Single source of truth for stall selection (CON-TECH-11)
   const [selectedListingId, setSelectedListingId] = useState(null);
   const mapSectionRef = useRef(null);
@@ -86,16 +93,25 @@ export default function App() {
     }
   }, [activeTab, user]);
 
+  // Request bookkeeping: drop stale responses and never stack background polls
+  const listingsReqRef = useRef(0);
+  const listingsInFlightRef = useRef(false);
+  const userReqRef = useRef(0);
+  const userInFlightRef = useRef(false);
+
   const fetchListings = useCallback(async () => {
+    const reqId = ++listingsReqRef.current;
+    listingsInFlightRef.current = true;
     try {
       const res = await api.getListings({
         mode: modeFilter,
         category: categoryFilter,
-        q: searchQ,
+        q: debouncedQ,
         lat: buyerLocation.lat,
         lng: buyerLocation.lng,
         radiusMeters: radiusMeters > 0 ? radiusMeters : ''
       });
+      if (reqId !== listingsReqRef.current) return; // superseded by a newer request
       const next = res.listings || [];
       setListings(next);
 
@@ -108,11 +124,15 @@ export default function App() {
       });
     } catch {
       // ignore transient errors during polling
+    } finally {
+      if (reqId === listingsReqRef.current) listingsInFlightRef.current = false;
     }
-  }, [modeFilter, categoryFilter, searchQ, buyerLocation, radiusMeters, showToast]);
+  }, [modeFilter, categoryFilter, debouncedQ, buyerLocation, radiusMeters, showToast]);
 
   const fetchUserActivity = useCallback(async () => {
+    const reqId = ++userReqRef.current;
     if (!user) {
+      userInFlightRef.current = false;
       setActivities([]);
       setReservations([]);
       setChats([]);
@@ -120,24 +140,20 @@ export default function App() {
       setSellerListings([]);
       return;
     }
+    userInFlightRef.current = true;
     try {
-      const promises = [
-        api.getActivities(),
-        api.getReservations(),
-        api.getChats(),
-        api.getNotifications()
-      ];
-      if (user.role === 'seller') {
-        promises.push(api.getListings({ sellerId: user.id, includeOwn: 'true' }));
-      }
-      const [rAct, rRes, rChat, rNotif, rSeller] = await Promise.all(promises);
-      setActivities(rAct.activities || []);
-      setReservations(rRes.reservations || []);
-      setChats(rChat.chats || []);
-      setNotifications(rNotif.notifications || []);
-      if (rSeller) setSellerListings(rSeller.listings || []);
+      // One round-trip for all per-user panels (was 4-5 parallel requests)
+      const res = await api.sync();
+      if (reqId !== userReqRef.current) return;
+      setActivities(res.activities || []);
+      setReservations(res.reservations || []);
+      setChats(res.chats || []);
+      setNotifications(res.notifications || []);
+      setSellerListings(res.sellerListings || []);
     } catch {
       // ignore
+    } finally {
+      if (reqId === userReqRef.current) userInFlightRef.current = false;
     }
   }, [user]);
 
@@ -183,15 +199,34 @@ export default function App() {
     [refreshAll, showToast]
   );
 
+  // Filters changed (search is debounced): reload listings only
   useEffect(() => {
-    refreshAll();
-  }, [refreshAll]);
+    fetchListings();
+  }, [fetchListings]);
 
-  // Global 8s listing refresh (CON-09: untouched by chat 2.5s poll)
+  // Signed in / out: reload per-user data only
   useEffect(() => {
-    const timer = setInterval(refreshAll, 8000);
-    return () => clearInterval(timer);
-  }, [refreshAll]);
+    fetchUserActivity();
+  }, [fetchUserActivity]);
+
+  // Background live sync every 8s (CON-09): paused while the tab is hidden and
+  // skipped while the previous request is still running
+  useEffect(() => {
+    const tick = () => {
+      if (document.hidden) return;
+      if (!listingsInFlightRef.current) fetchListings();
+      if (!userInFlightRef.current) fetchUserActivity();
+    };
+    const timer = setInterval(tick, 8000);
+    const onVisibility = () => {
+      if (!document.hidden) tick();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [fetchListings, fetchUserActivity]);
 
   const handleSelectListing = useCallback((listing) => {
     if (!listing) return;
@@ -655,7 +690,7 @@ export default function App() {
         onClose={() => setAuthOpen(false)}
         onSuccess={(u) => {
           setUser(u);
-          refreshAll();
+          fetchListings();
         }}
         onToast={showToast}
       />

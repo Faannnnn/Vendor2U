@@ -32,6 +32,12 @@ Location-based campus marketplace prototype for **Universiti Malaysia Sabah (UMS
 npm run build
 ```
 
+## Deploying to Vercel
+1. Import the repo in Vercel. Build settings come from `vercel.json`, and the API runs in `sin1` (Singapore).
+2. **Persistent data (required for a working demo):** Vercel → Storage → Marketplace → **Upstash for Redis** → create a free database in a Singapore region (`ap-southeast-1`) and connect it to this project. This adds `KV_REST_API_URL` / `KV_REST_API_TOKEN` (or `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN`), which the backend picks up automatically.
+3. Optional: set `V2U_SECRET` to a long random string so login tokens are not signed with the default secret.
+4. Redeploy. Without Redis the API falls back to `/tmp`, which is not shared between serverless instances and resets on cold starts.
+
 ## Implemented SRS Modules (v1.0 + v1.1 + v1.2)
 - **FR-AUTH (`backend/server.js`, `frontend/src/components/AuthModal.jsx`)**: Buyer/Seller registration (no SSM required), login/logout, password reset, profile role switch, stateless HMAC tokens, and 1-click demo accounts (`Aisyah Rahman`, `Hamizan (S2-05)`, `V2U Moderator` with `role: "mod"`).
 - **FR-ACT (`backend/server.js`, `frontend/src/components/MyActivityView.jsx`)**: Append-only `activities` collection capped at 200 per account, strict per-account read scoping (`GET /api/activities`), and seeded seller/buyer history.

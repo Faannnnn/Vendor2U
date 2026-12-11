@@ -106,7 +106,7 @@ export default function AuthModal({ isOpen, onClose, onSuccess, onToast }) {
                 <div className="flex items-center gap-2">
                   {acc.role === 'seller' ? (
                     <Store className="h-3.5 w-3.5 text-emerald-600" />
-                  ) : acc.role === 'admin' ? (
+                  ) : acc.role === 'mod' ? (
                     <Shield className="h-3.5 w-3.5 text-amber-600" />
                   ) : (
                     <UserCheck className="h-3.5 w-3.5 text-lagoon-600" />

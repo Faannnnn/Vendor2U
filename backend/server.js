@@ -75,7 +75,39 @@ function ensureStoreShape(data) {
   return data;
 }
 
-function loadStore() {
+// ---------------------------------------------------------------------------
+// Persistence layer
+//  - Local dev: backend/data/store.json, owned by one long-running process.
+//  - Vercel + Upstash Redis (UPSTASH_REDIS_REST_URL/TOKEN or KV_REST_API_URL/TOKEN):
+//    each request loads the shared store from Redis and writes it back after a
+//    mutation, so every serverless instance sees the same data across cold starts.
+//  - Vercel without Redis: falls back to /tmp (per-instance, resets on cold start).
+// ---------------------------------------------------------------------------
+const REDIS_URL = (process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '').trim().replace(/\/+$/, '');
+const REDIS_TOKEN = (process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '').trim();
+const USE_REDIS = Boolean(REDIS_URL && REDIS_TOKEN);
+const REDIS_KEY = process.env.V2U_STORE_KEY || 'vendor2u:store';
+
+if (process.env.VERCEL && !USE_REDIS) {
+  console.warn(
+    'Vendor2U: no Upstash Redis env vars found. Using /tmp storage, which is per-instance and resets on cold starts.'
+  );
+}
+
+async function redisCommand(command) {
+  const res = await fetch(REDIS_URL, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + REDIS_TOKEN, 'Content-Type': 'application/json' },
+    body: JSON.stringify(command)
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.error) {
+    throw new Error('Upstash Redis error (' + res.status + '): ' + (data.error || 'unknown'));
+  }
+  return data.result;
+}
+
+function loadFileStore() {
   if (!fs.existsSync(DATA_DIR)) {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
@@ -93,10 +125,85 @@ function loadStore() {
   }
 }
 
-let db = loadStore();
+// In Redis mode this placeholder is replaced by the shared store on the first request.
+let db = USE_REDIS ? ensureStoreShape(createInitialData()) : loadFileStore();
+let localVersion = 0; // bumps on every local mutation
+let redisDirty = false; // true when a mutation has not been written to Redis yet
+let lastRedisSave = Promise.resolve(); // writes are chained so they land in order
+let inFlightRefresh = null; // coalesces simultaneous reads on the same Fluid Compute instance
+
+async function refreshStoreFromRedis() {
+  if (inFlightRefresh) return inFlightRefresh;
+  inFlightRefresh = (async () => {
+    // Make sure this instance's own pending write lands before reading the store back
+    await lastRedisSave.catch(() => {});
+    const versionAtStart = localVersion;
+    let raw = await redisCommand(['GET', REDIS_KEY]);
+    if (raw === null || raw === undefined) {
+      // First run: seed the shared store (NX so concurrent instances don't clobber each other)
+      await redisCommand(['SET', REDIS_KEY, JSON.stringify(ensureStoreShape(createInitialData())), 'NX']);
+      raw = await redisCommand(['GET', REDIS_KEY]);
+    }
+    // Don't overwrite mutations this instance made while the read was in flight
+    if (versionAtStart !== localVersion || typeof raw !== 'string') return;
+    db = ensureStoreShape(JSON.parse(raw));
+  })().finally(() => {
+    inFlightRefresh = null;
+  });
+  return inFlightRefresh;
+}
+
+function persistStoreToRedis() {
+  const snapshot = JSON.stringify(db); // serialize now, not when the write runs
+  lastRedisSave = lastRedisSave
+    .catch(() => {})
+    .then(() => redisCommand(['SET', REDIS_KEY, snapshot]));
+  return lastRedisSave;
+}
 
 function saveStore() {
-  fs.writeFileSync(STORE_PATH, JSON.stringify(db, null, 2));
+  localVersion += 1;
+  if (USE_REDIS) {
+    redisDirty = true; // flushed before the response is sent (see middleware below)
+    return;
+  }
+  fs.writeFileSync(STORE_PATH, process.env.VERCEL ? JSON.stringify(db) : JSON.stringify(db, null, 2));
+}
+
+// Prevent stale proxy/browser caching of dynamic API responses on Vercel
+app.use('/api', (req, res, next) => {
+  if (req.path === '/landmarks') {
+    res.setHeader('Cache-Control', 'public, max-age=300');
+  } else {
+    res.setHeader('Cache-Control', 'no-store');
+  }
+  next();
+});
+
+if (USE_REDIS) {
+  app.use('/api', async (req, res, next) => {
+    // Static or stateless endpoints, no store access needed
+    if (req.path === '/health' || req.path === '/landmarks' || req.path === '/auth/logout') return next();
+    try {
+      await refreshStoreFromRedis();
+    } catch (err) {
+      console.error('Vendor2U: store refresh failed, serving in-memory copy:', err);
+    }
+    // Hold the response until any mutation from this request is safely in Redis
+    const sendJson = res.json.bind(res);
+    res.json = (body) => {
+      let pending = lastRedisSave;
+      if (redisDirty) {
+        redisDirty = false;
+        pending = persistStoreToRedis();
+      }
+      pending
+        .catch((err) => console.error('Vendor2U: store save failed:', err))
+        .then(() => sendJson(body));
+      return res;
+    };
+    next();
+  });
 }
 
 // Single authority helper for moderation (FR-MOD-05, CON-TECH-07, CON-TECH-13)
@@ -199,6 +306,7 @@ function authMiddleware(req, res, next) {
   if (!user) {
     user = { ...decoded, password: '' };
     db.users.push(user);
+    saveStore();
   }
   req.user = user;
   req.token = token;
@@ -290,7 +398,10 @@ function runExpiryWorker() {
   if (changed) saveStore();
 }
 
-runExpiryWorker();
+// In Redis mode the worker runs lazily inside requests, after the shared store is loaded
+if (!USE_REDIS) {
+  runExpiryWorker();
+}
 if (!process.env.VERCEL) {
   setInterval(runExpiryWorker, 15000);
 }
@@ -415,7 +526,12 @@ function isDiscoverable(l) {
 
 // Health & Landmarks
 app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', service: 'Vendor2U API v1.1', timestamp: new Date().toISOString() });
+  res.json({
+    status: 'ok',
+    service: 'Vendor2U API v1.2',
+    storage: USE_REDIS ? 'redis' : process.env.VERCEL ? 'tmp' : 'file',
+    timestamp: new Date().toISOString()
+  });
 });
 
 app.get('/api/landmarks', (_req, res) => {
@@ -530,6 +646,32 @@ app.get('/api/activities', authMiddleware, (req, res) => {
     .filter((a) => a.actorId === req.user.id)
     .slice(0, 200);
   res.json({ activities });
+});
+
+// Combined per-user bootstrap: one round-trip instead of five parallel requests
+function listOwnListings(user) {
+  return db.listings
+    .filter((l) => l.sellerId === user.id && l.status !== 'Removed' && l.moderation?.state !== 'Removed')
+    .map((l) => enrichListing(l, null, null, user.id))
+    .sort((a, b) => {
+      if (a.isBoosted !== b.isBoosted) return a.isBoosted ? -1 : 1;
+      return new Date(b.lastUpdatedAt).getTime() - new Date(a.lastUpdatedAt).getTime();
+    });
+}
+
+app.get('/api/sync', authMiddleware, (req, res) => {
+  runExpiryWorker();
+  const uid = req.user.id;
+  res.json({
+    activities: db.activities.filter((a) => a.actorId === uid).slice(0, 200),
+    reservations: db.reservations.filter((r) => r.buyerId === uid || r.sellerId === uid),
+    chats: db.chats
+      .filter((c) => c.buyerId === uid || c.sellerId === uid)
+      .map((c) => formatThreadForUser(c, uid))
+      .sort((a, b) => new Date(b.lastMessageAt).getTime() - new Date(a.lastMessageAt).getTime()),
+    notifications: db.notifications.filter((n) => n.userId === uid),
+    sellerListings: req.user.role === 'seller' ? listOwnListings(req.user) : []
+  });
 });
 
 // Listings (FR-DISC, FR-LIVE, FR-PASS, FR-STOCK, FR-BOOST, FR-ITEM)

@@ -55,9 +55,12 @@ export default function ChatThread({ thread, user, onBack, onThreadUpdated, onTo
   // 2500ms polling while open & visible (CMI-04, CMI-05, FR-CHAT-11)
   useEffect(() => {
     if (!thread?.id) return;
+    let active = true;
+    let pollInFlight = false;
 
     const pollOnce = async () => {
-      if (document.hidden) return;
+      if (!active || document.hidden || pollInFlight) return;
+      pollInFlight = true;
       const list = messagesRef.current;
       const newest = list[list.length - 1];
       const since = newest
@@ -66,6 +69,7 @@ export default function ChatThread({ thread, user, onBack, onThreadUpdated, onTo
 
       try {
         const res = await api.getChatMessages(thread.id, since);
+        if (!active) return;
         setReconnecting(false);
         if (res.chat) setThreadMeta(res.chat);
         const incoming = res.messages || [];
@@ -84,7 +88,7 @@ export default function ChatThread({ thread, user, onBack, onThreadUpdated, onTo
             return added ? next : prev;
           });
           if (added) {
-            api.markChatRead(thread.id).then(() => onThreadUpdated && onThreadUpdated()).catch(() => {});
+            api.markChatRead(thread.id).then(() => active && onThreadUpdated && onThreadUpdated()).catch(() => {});
             if (nearBottomRef.current) {
               setTimeout(scrollToBottom, 40);
             } else {
@@ -93,7 +97,9 @@ export default function ChatThread({ thread, user, onBack, onThreadUpdated, onTo
           }
         }
       } catch {
-        setReconnecting(true);
+        if (active) setReconnecting(true);
+      } finally {
+        pollInFlight = false;
       }
     };
 
@@ -104,6 +110,7 @@ export default function ChatThread({ thread, user, onBack, onThreadUpdated, onTo
     document.addEventListener('visibilitychange', onVisibility);
 
     return () => {
+      active = false;
       clearInterval(interval);
       document.removeEventListener('visibilitychange', onVisibility);
     };

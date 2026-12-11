@@ -38,6 +38,8 @@ export const api = {
 
   // Activity Log (SWI-05)
   getActivities: () => request('/activities'),
+  // Combined per-user bootstrap (activities, reservations, chats, notifications, own listings)
+  sync: () => request('/sync'),
 
   // Listings & Items (SWI-16..19)
   getListings: (params = {}) => {
